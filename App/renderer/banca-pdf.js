@@ -248,7 +248,12 @@
     const k = chiaveDoc(doc);
     togliDocumento(stato, k);
     const usati = new Set(), abbinati = new Map();
-    const liberi = (m) => stato.movimenti.filter((e) => !usati.has(e) && e.importo === m.importo && !e.fonti.includes(k));
+    /* due estratti conto mensili non hanno movimenti in comune: il mese dopo parte dal saldo
+       finale del mese prima. Una commissione con la stessa data e lo stesso importo in tutti e
+       due (es. 0,60 € di SDD l'ultimo del mese) sono due addebiti veri, non lo stesso. */
+    const tipoDi = (kk) => (stato.documenti.find((d) => d.k === kk) || {}).tipo;
+    const soloEstratti = (e) => doc.tipo === 'estratto' && e.fonti.every((f) => tipoDi(f) === 'estratto');
+    const liberi = (m) => stato.movimenti.filter((e) => !usati.has(e) && e.importo === m.importo && !e.fonti.includes(k) && !soloEstratti(e));
     // prima passata: stessa data; seconda: data vicina (entro 3 giorni), dentro il periodo del documento
     doc.movimenti.forEach((m, i) => {
       const e = liberi(m).find((x) => x.data === m.data);

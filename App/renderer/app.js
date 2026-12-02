@@ -3641,7 +3641,7 @@ function categoriaCarta(desc, importo) {
    tab con lo stesso totale, entro 5 giorni) diventa «Già fatturata»: il costo
    lo conta la fattura, non la carta. Se cambi tu il tipo della riga, la scelta
    resta (carta.noFattura). Se la fattura sparisce, la riga torna com'era. */
-const GIORNI_CARTA_FATTURA = 5;
+const GIORNI_CARTA_FATTURA = 5, GIORNI_AUTOFATTURA = 45;
 const totaleFattura = (a) => Math.round(((parseFloat(a.imponibile) || 0) + (parseFloat(a.iva) || 0)) * 100);
 function collegaCartaFatture() {
   let cambiate = 0;
@@ -3660,7 +3660,9 @@ function collegaCartaFatture() {
     if (importo >= 0 || !v.carta || v.carta.noFattura) continue;
     if (['carta_fatturata', 'carta_personale', ...NON_SPESA_CARTA].includes(v.categoria)) continue;
     const tot = Math.round(-importo * 100);
-    const f = fatture.filter((a) => !usate.has(a.id) && Math.abs(totaleFattura(a) - tot) <= 2 && giorni(a.data, v.data) <= GIORNI_CARTA_FATTURA)
+    // l'autofattura di un acquisto dall'estero si emette dopo il pagamento, anche settimane dopo
+    const vicina = (a) => (a.sezione === 'estero' ? a.data >= v.data && giorni(a.data, v.data) <= GIORNI_AUTOFATTURA : giorni(a.data, v.data) <= GIORNI_CARTA_FATTURA);
+    const f = fatture.filter((a) => !usate.has(a.id) && Math.abs(totaleFattura(a) - tot) <= 2 && vicina(a))
       .sort((a, b) => giorni(a.data, v.data) - giorni(b.data, v.data))[0];
     if (!f) continue;
     usate.add(f.id);

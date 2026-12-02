@@ -273,7 +273,7 @@
       const v = valoriRiga(tot, col);
       if (Math.abs(sommaColonne(v) - v.totale) > 0.02) throw new Error('le colonne del mese non danno il totale');
       doc.pagamentiAl = aliquotaPagamenti(v, calc);
-      doc.esenti = v.esenti; doc.altri = v.altri;
+      doc.esenti = v.esenti; doc.altri = v.altri; doc.valori = v;
     }
     return doc;
   }

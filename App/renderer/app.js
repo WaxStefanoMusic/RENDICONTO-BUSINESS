@@ -1529,7 +1529,14 @@ function cassaCorrispettivi(anno) {
   for (const m of inBanca) {
     const re = /\b(?:FATTURA|FATT|FT)\b\.?\s*(?:(?:NR|NUM|N)\s*[.,°]?\s*)?(\d{1,4})\b(?![.,]\d)/gi;
     for (const [, n] of String(m.descrizione || '').matchAll(re)) {
-      const f = libere(m, 365).find((v) => numero(v) === +n && annoDi(v.data) >= annoDi(m.data) - 1);
+      /* lo stesso numero può esserci in due anni (n. 10/1 del 2025 e n. 10 del 2026):
+         prima quella dello stesso importo, poi quella del cliente nominato nella causale,
+         poi la più recente */
+      const causale = String(m.descrizione || '').toUpperCase();
+      const nomina = (v) => cliente(v).split(/\s+/).some((p) => p.length > 3 && causale.includes(p));
+      const cand = libere(m, 365).filter((v) => numero(v) === +n && annoDi(v.data) >= annoDi(m.data) - 1)
+        .sort((a, b) => b.data.localeCompare(a.data));
+      const f = cand.find((v) => inCent(v.totale) === m.c) || cand.find(nomina) || cand[0];
       if (f) { usate.add(f.id); spesi.add(m.id); }
     }
   }

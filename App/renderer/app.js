@@ -86,6 +86,7 @@ const STATO_VUOTO = () => ({
   registroRiepiloghi: {},      // anno -> totali del PDF riepilogativo del Registro Corrispettivi
   pagamentiCorrispettivi: {},  // 'AAAA-MM' -> { pos, bonifico, assegni } dal Registro: il resto del mese è in contanti
   cassaIniziale: {},           // anno -> contanti in cassa al 1° gennaio, ancora da portare in banca
+  versamentiFatture: {},       // 'AAAA-MM-GG|centesimi' del versamento -> id della fattura pagata in contanti versata lì dentro
   regole: [],                  // controparte -> tab dove vanno sempre le sue fatture
   cartaEstratti: [],           // estratti conto della carta caricati: periodo, saldi, PDF
   cartaCategorie: {},          // esercente -> tipo di spesa scelto a mano, per i prossimi estratti
@@ -159,7 +160,7 @@ function normalizza(s) {
   st.parcelle = Array.isArray(st.parcelle) ? st.parcelle : [];
   st.regole = Array.isArray(st.regole) ? st.regole.filter((r) => r && r.dest && (r.piva || r.nome)) : [];
   if (typeof st.registroRiepiloghi !== 'object' || st.registroRiepiloghi === null || Array.isArray(st.registroRiepiloghi)) st.registroRiepiloghi = {};
-  for (const k of ['pagamentiCorrispettivi', 'cassaIniziale']) if (typeof st[k] !== 'object' || st[k] === null || Array.isArray(st[k])) st[k] = {};
+  for (const k of ['pagamentiCorrispettivi', 'cassaIniziale', 'versamentiFatture']) if (typeof st[k] !== 'object' || st[k] === null || Array.isArray(st[k])) st[k] = {};
   st.cartaEstratti = Array.isArray(st.cartaEstratti) ? st.cartaEstratti : [];
   st.scalari = Array.isArray(st.scalari) ? st.scalari : [];
   st.banca = {
@@ -1510,12 +1511,26 @@ function cassaCorrispettivi(anno) {
   const delAnno = movBanca().filter((m) => m.c > 0 && m.data >= `${anno - 1}-11-01` && m.data <= `${anno + 1}-02-28`)
     .sort((a, b) => a.data.localeCompare(b.data));
   const diContanti = (m) => /^VERSAMENTO\b/.test(String(m.descrizione || '').trim().toUpperCase()) && !/ASSEGN/i.test(m.descrizione);
+  const nomeFattura = (f) => String(f.desc || '').split(' - ')[0];
+  // le fatture scelte a mano dentro un versamento (insieme ai corrispettivi) non si abbinano ad altro
+  const scelta = (m) => fatture.find((v) => v.id === appState.versamentiFatture[`${m.data}|${m.c}`]);
+  for (const m of delAnno) { const f = diContanti(m) && scelta(m); if (f) usate.add(f.id); }
   for (const m of delAnno) if (!diContanti(m) && categoriaBanca(m) === 'incassi') abbina(m);
   const versamenti = delAnno.filter((m) => annoDi(m.data) === anno && diContanti(m)).map((m) => {
-    const f = abbina(m);
-    return { data: m.data, c: m.c, fattura: f ? String(f.desc || '').split(' - ')[0] : '' };
+    const parte = scelta(m);
+    const f = parte ? null : abbina(m);
+    return { data: m.data, c: m.c, chiave: `${m.data}|${m.c}`, fattura: f ? nomeFattura(f) : '',
+      parte: parte ? { id: parte.id, nome: nomeFattura(parte), c: Math.min(m.c, inCent(parte.totale)) } : null };
   });
-  const versati = versamenti.filter((v) => !v.fattura).reduce((t, v) => t + v.c, 0);
+  // per la scelta a mano: le fatture non pagate in banca dei 90 giorni prima, più piccole del versamento
+  for (const v of versamenti) {
+    if (v.fattura) continue;
+    const prima = new Date(v.data + 'T12:00:00Z'); prima.setUTCDate(prima.getUTCDate() - 90);
+    const da = prima.toISOString().slice(0, 10);
+    v.possibili = fatture.filter((f) => (!usate.has(f.id) || (v.parte && v.parte.id === f.id)) && f.data <= v.data && f.data >= da && inCent(f.totale) < v.c)
+      .sort((a, b) => b.data.localeCompare(a.data)).map((f) => ({ id: f.id, nome: nomeFattura(f), c: inCent(f.totale) }));
+  }
+  const versati = versamenti.filter((v) => !v.fattura).reduce((t, v) => t + v.c - (v.parte ? v.parte.c : 0), 0);
   const iniziale = inCent(appState.cassaIniziale[anno]);
   const ultimo = movBanca().map((m) => m.data).sort().pop() || '';
   return { iniziale, contanti, elettronici, versamenti, versati, inCassa: iniziale + contanti - versati, senzaDettaglio, ultimo };
@@ -1526,7 +1541,13 @@ function disegnaCassa(anno) {
   const c = cassaCorrispettivi(anno);
   const ini = appState.cassaIniziale[anno];
   const riga = (t, v, cl = 'text-slate-900') => `<div class="flex justify-between gap-4 py-1.5 border-b border-slate-100"><span class="text-slate-600">${t}</span><strong class="${cl} whitespace-nowrap">${v}</strong></div>`;
-  const lista = c.versamenti.map((v) => `<li class="flex justify-between gap-4"><span>${fmtData(v.data)}${v.fattura ? ` <span class="text-slate-400">· ${esc(v.fattura)} pagata in contanti: non viene dai corrispettivi</span>` : ''}</span><span class="${v.fattura ? 'text-slate-400 line-through' : ''} whitespace-nowrap">${eu(v.c)}</span></li>`).join('');
+  const sceltaFattura = (v) => (v.fattura || !v.possibili.length ? '' : ` <select data-versamento="${esc(v.chiave)}" class="ml-1 px-1.5 py-0.5 rounded border border-slate-300 text-xs">
+      <option value="">tutto dai corrispettivi</option>
+      ${v.possibili.map((f) => `<option value="${f.id}"${v.parte && v.parte.id === f.id ? ' selected' : ''}>di cui ${esc(f.nome)} pagata in contanti (${eu(f.c)})</option>`).join('')}
+    </select>`);
+  const lista = c.versamenti.map((v) => `<li class="flex justify-between items-center gap-4"><span>${fmtData(v.data)}${v.fattura ? ` <span class="text-slate-400">· ${esc(v.fattura)} pagata in contanti: non viene dai corrispettivi</span>` : ''}${sceltaFattura(v)}</span>
+      <span class="${v.fattura ? 'text-slate-400 line-through' : ''} whitespace-nowrap">${v.parte ? `${eu(v.c)} − ${eu(v.parte.c)} = <strong>${eu(v.c - v.parte.c)}</strong>` : eu(v.c)}</span></li>`).join('');
+  const aperto = c.versamenti.some((v) => v.parte);
   box.innerHTML = `<div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-3">
       <div>
         <h3 class="text-base font-bold text-slate-900">IN CASSA / DA PORTARE IN BANCA</h3>
@@ -1541,12 +1562,18 @@ function disegnaCassa(anno) {
       ${riga('− Versamenti di contanti in banca', eu(-c.versati), 'text-rose-600')}
       ${riga('Corrispettivi incassati con POS, bonifico o assegno (non passano dalla cassa)', eu(c.elettronici), 'text-slate-400')}
     </div>
-    ${c.versamenti.length ? `<details class="mt-3 text-xs text-slate-600"><summary class="cursor-pointer font-semibold">Versamenti di contanti del ${anno} (${c.versamenti.length})</summary><ul class="mt-2 space-y-1">${lista}</ul></details>` : ''}
+    ${c.versamenti.length ? `<details class="mt-3 text-xs text-slate-600"${aperto ? ' open' : ''}><summary class="cursor-pointer font-semibold">Versamenti di contanti del ${anno} (${c.versamenti.length})</summary><ul class="mt-2 space-y-1">${lista}</ul></details>` : ''}
     ${c.senzaDettaglio.length ? `<p class="mt-3 text-xs text-amber-700">Per ${c.senzaDettaglio.map((m) => NOMI_MESI[m - 1]).join(', ')} l'app non sa quanto è stato pagato con POS, bonifico o assegno e conta tutto in contanti: ricarica il PDF del Registro Corrispettivi.</p>` : ''}
     ${c.inCassa < 0 ? '<p class="mt-3 text-xs text-rose-700">Sotto zero: in banca risultano più contanti versati di quelli incassati. Controlla i contanti in cassa al 1° gennaio.</p>' : ''}`;
 }
 
 document.addEventListener('change', (e) => {
+  const k = e.target.dataset && e.target.dataset.versamento;
+  if (k) {
+    if (e.target.value) appState.versamentiFatture[k] = +e.target.value;
+    else delete appState.versamentiFatture[k];
+    saveState(); disegnaCassa(appState.anno);
+  }
   if (e.target.id !== 'co-cassa-iniziale') return;
   const v = e.target.value.trim();
   if (v === '') delete appState.cassaIniziale[appState.anno];

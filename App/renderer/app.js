@@ -1500,22 +1500,48 @@ function cassaCorrispettivi(anno) {
   // prima bonifici e POS, così una fattura già pagata in banca non spiega un versamento di contanti
   const fatture = appState.entrate.filter((v) => v.tipo === 'Fattura' && !v.nc && inCent(v.totale) > 0);
   const usate = new Set();
-  const abbina = (m) => {
-    const prima = new Date(m.data + 'T12:00:00Z'); prima.setUTCDate(prima.getUTCDate() - 60);
-    const da = prima.toISOString().slice(0, 10);
-    const f = fatture.filter((v) => !usate.has(v.id) && inCent(v.totale) === m.c && v.data <= m.data && v.data >= da)
-      .sort((a, b) => b.data.localeCompare(a.data))[0];
+  const giorniPrima = (data, n) => { const d = new Date(data + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
+  const libere = (m, giorni) => fatture.filter((v) => !usate.has(v.id) && v.data <= m.data && v.data >= giorniPrima(m.data, giorni));
+  const abbina = (m, giorni = 60) => {
+    const f = libere(m, giorni).filter((v) => inCent(v.totale) === m.c).sort((a, b) => b.data.localeCompare(a.data))[0];
     if (f) usate.add(f.id);
     return f;
   };
-  const delAnno = movBanca().filter((m) => m.c > 0 && m.data >= `${anno - 1}-11-01` && m.data <= `${anno + 1}-02-28`)
+  const delAnno = movBanca().filter((m) => m.c > 0 && m.data >= `${anno - 1}-07-01` && m.data <= `${anno + 1}-06-30`)
     .sort((a, b) => a.data.localeCompare(b.data));
   const diContanti = (m) => /^VERSAMENTO\b/.test(String(m.descrizione || '').trim().toUpperCase()) && !/ASSEGN/i.test(m.descrizione);
   const nomeFattura = (f) => String(f.desc || '').split(' - ')[0];
+  const numero = (f) => +((/\bn\.\s*(\d+)/i.exec(f.desc || '') || [])[1] || 0);
+  const cliente = (f) => String(f.desc || '').split(' - ').slice(1).join(' - ').trim().toUpperCase();
   // le fatture scelte a mano dentro un versamento (insieme ai corrispettivi) non si abbinano ad altro
   const scelta = (m) => fatture.find((v) => v.id === appState.versamentiFatture[`${m.data}|${m.c}`]);
   for (const m of delAnno) { const f = diContanti(m) && scelta(m); if (f) usate.add(f.id); }
-  for (const m of delAnno) if (!diContanti(m) && categoriaBanca(m) === 'incassi') abbina(m);
+  /* le fatture già pagate in banca (bonifici, POS, assegni): 1) la causale cita il numero
+     della fattura; 2) stesso importo nei 6 mesi prima; 3) due fatture dello stesso cliente
+     pagate con un solo bonifico */
+  const inBanca = delAnno.filter((m) => !diContanti(m) && ['incassi', 'versamenti'].includes(categoriaBanca(m)));
+  const spesi = new Set();   // ogni accredito spiega le sue fatture una volta sola
+  // una fattura annullata da una nota di credito (stesso cliente, stesso importo) non è da incassare
+  for (const nc of appState.entrate.filter((v) => v.tipo === 'Fattura' && v.nc)) {
+    const f = fatture.find((v) => !usate.has(v.id) && cliente(v) === cliente(nc) && inCent(v.totale) === -inCent(nc.totale) && v.data <= nc.data);
+    if (f) usate.add(f.id);
+  }
+  for (const m of inBanca) {
+    const re = /\b(?:FATTURA|FATT|FT)\b\.?\s*(?:(?:NR|NUM|N)\s*[.,°]?\s*)?(\d{1,4})\b(?![.,]\d)/gi;
+    for (const [, n] of String(m.descrizione || '').matchAll(re)) {
+      const f = libere(m, 365).find((v) => numero(v) === +n && annoDi(v.data) >= annoDi(m.data) - 1);
+      if (f) { usate.add(f.id); spesi.add(m.id); }
+    }
+  }
+  for (const m of inBanca) if (!spesi.has(m.id) && abbina(m, 183)) spesi.add(m.id);
+  for (const m of inBanca) {
+    if (spesi.has(m.id)) continue;
+    const l = libere(m, 183);
+    for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) {
+      if (!usate.has(l[i].id) && !usate.has(l[j].id) && cliente(l[i]) && cliente(l[i]) === cliente(l[j])
+        && inCent(l[i].totale) + inCent(l[j].totale) === m.c && !spesi.has(m.id)) { usate.add(l[i].id); usate.add(l[j].id); spesi.add(m.id); }
+    }
+  }
   const versamenti = delAnno.filter((m) => annoDi(m.data) === anno && diContanti(m)).map((m) => {
     const parte = scelta(m);
     const f = parte ? null : abbina(m);
@@ -1533,7 +1559,8 @@ function cassaCorrispettivi(anno) {
   const versati = versamenti.filter((v) => !v.fattura).reduce((t, v) => t + v.c - (v.parte ? v.parte.c : 0), 0);
   const iniziale = inCent(appState.cassaIniziale[anno]);
   const ultimo = movBanca().map((m) => m.data).sort().pop() || '';
-  return { iniziale, contanti, elettronici, versamenti, versati, inCassa: iniziale + contanti - versati, senzaDettaglio, ultimo };
+  const nonInBanca = fatture.filter((f) => !usate.has(f.id) && annoDi(f.data) === anno).map(nomeFattura);
+  return { iniziale, contanti, elettronici, versamenti, versati, inCassa: iniziale + contanti - versati, senzaDettaglio, ultimo, nonInBanca };
 }
 
 function disegnaCassa(anno) {

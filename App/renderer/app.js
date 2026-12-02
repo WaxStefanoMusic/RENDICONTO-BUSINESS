@@ -4341,7 +4341,7 @@ function speseDaBanca(anno) {
   const parcellaPagata = (m, giorni) => appState.parcelle.some((p) => { const b = calcParcella(p);
     return [b.netto, b.totale].map((v) => Math.round(v * 100)).includes(-m.c) && giorniTra(p.data, m.data) <= giorni; });
   const giaRegistrata = (m, giorni, sezioni) => appState.acquisti.some((a) => a.sezione !== 'carta' && (!sezioni || sezioni.includes(a.sezione))
-    && importiPagati(a).includes(-m.c) && giorniTra(a.data, m.data) <= giorni) || (!sezioni && parcellaPagata(m, giorni));
+    && importiPagati(a).some((x) => Math.abs(x + m.c) <= 2) && giorniTra(a.data, m.data) <= giorni) || (!sezioni && parcellaPagata(m, giorni));   // fino a 2 centesimi di arrotondamento
   const spiegati = appState.banca.spiegati || {};
   const proposte = [], controllare = [], annoPrima = [], spiegate = [];
   const perMese = new Map();
@@ -4364,7 +4364,16 @@ function speseDaBanca(anno) {
     if (cat === 'utenze' || cat === 'fornitori' || cat === 'altro') {
       if (giaRegistrata(m, 75)) continue;
       let p = null;
-      if (/REGIONE|TASSA AUTOMOBILISTICA|BOLLO AUTO/.test(t)) p = { sezione: 'spese', categoria: 'furgone_100_100', desc: `Bollo del furgone (tassa automobilistica)${/REGIONE LOMBARDIA/.test(t) ? ' - Regione Lombardia' : ''}`, perche: 'Tassa automobilistica del furgone: costo deducibile per intero, senza IVA. Se è il bollo di un\'auto usata anche dai soci, cambia la categoria in «Auto promiscua».' };
+      if (/DIRITTO ANNUALE|C\.C\.I\.A\.A|CAMERA DI COMMERCIO/.test(t)) p = { sezione: 'spese', categoria: 'esente_0_100', desc: `Diritto annuale ${(/DIRITTO ANNUALE (20\d\d)/.exec(t) || [])[1] || annoDi(m.data)} - Camera di Commercio`, perche: 'Diritto annuale della Camera di Commercio: costo deducibile nell\'anno in cui si paga, senza IVA.' };
+      else if (/REGIONE|TASSA AUTOMOBILISTICA|BOLLO AUTO|BOLLO FURGONE/.test(t)) {
+        // il bollo di un anno passato (arretrato) si deduce quando si paga; sanzioni e interessi no
+        const targa = (/TARGA(?:TO)?\s+([A-Z]{2}\s?\d{3}\s?[A-Z]{2})\b/.exec(t) || [])[1];
+        const del = +((/\b(20\d\d)\b/.exec(t.replace(/\d{6,}/g, '')) || [])[1] || 0);
+        const arretrato = del && del < annoDi(m.data);
+        p = { sezione: 'spese', categoria: 'furgone_100_100',
+          desc: `Bollo del furgone (tassa automobilistica)${targa ? ` targa ${targa.replace(/\s/g, '')}` : ''}${arretrato ? ` - arretrato ${del}` : ''}${/REGIONE LOMBARDIA/.test(t) ? ' - Regione Lombardia' : ''}`,
+          perche: `Tassa automobilistica del furgone: costo deducibile per intero, senza IVA.${arretrato ? ` È il bollo del ${del} pagato in ritardo: se nell'importo ci sono sanzione e interessi, quella parte non è deducibile (guarda la ricevuta).` : ''} Se è il bollo di un'auto usata anche dai soci, cambia la categoria in «Auto promiscua».` };
+      }
       else if (/NEXI/.test(t)) p = { sezione: 'spese', categoria: 'esente_0_100', desc: 'Commissioni POS Nexi (addebito diretto)', perche: 'Commissioni sugli incassi con il POS: costo deducibile per intero, esenti IVA.' };
       else if (/UNIONE COMMERCIO|CONFCOMMERCIO|CONFESERCENTI|CONFARTIGIANATO/.test(t)) p = { sezione: 'spese', categoria: 'esente_0_100', desc: 'Quota associativa Unione Commercio e Turismo', perche: 'Quota dell\'associazione di categoria: costo deducibile per intero, senza IVA.' };
       else if (/\bIMU\b/.test(t) && /COMODATO/.test(t.replace(/\s/g, ''))) p = { sezione: 'spese', categoria: 'esente_0_100', desc: `IMU ${annoDi(m.data)} del locale in comodato d'uso, rimborsata al proprietario`, perche: `Rimborso dell'IMU previsto dal contratto di comodato del locale usato dall'attività: costo deducibile per intero, senza IVA.` };

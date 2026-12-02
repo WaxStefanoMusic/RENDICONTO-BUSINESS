@@ -2022,7 +2022,29 @@ function renderAll() {
   // reddito imponibile della dichiarazione (rigo RN4): se c'è vale quello
   const imponibileSocio = (k, q, stima) => datoSocio(k, 'imponibileDich') != null ? cent(datoSocio(k, 'imponibileDich'))
     : inpsDedotto(k) != null ? cent(Math.max(0, q - inpsDedotto(k))) : stima;
-  const impIrpefS1 = imponibileSocio('s1', q1, cent(Math.max(0, q1 - inpsS1.totale - (appState.collabDeduci ? inpsCollab : 0))));
+  /* Senza il dato della dichiarazione: i contributi PAGATI nell'anno, cioè la 4ª rata
+     fissa dell'anno prima (16 febbraio), le prime 3 rate fisse dell'anno, il saldo INPS
+     dell'anno prima (giugno) e gli acconti INPS dell'anno (giugno e novembre).
+     Se l'anno prima non c'è, quelli di competenza dell'anno. */
+  /* Il socio che paga i contributi fissi degli altri (2° socio, collaboratore) li deduce lui:
+     vanno nel suo conto e non in quello di chi non li paga. */
+  const fissiS2DaS1 = appState.socio2Inps && appState.inpsS2DaS1;
+  const collabDedotto = appState.collabInps && appState.collabDeduci;
+  const quanteQuoteFisse = (k) => k === 's1' ? 1 + (fissiS2DaS1 ? 1 : 0) + (collabDedotto ? 1 : 0) : (fissiS2DaS1 ? 0 : 1);
+  /* l'anno prima conta solo se ha delle vendite registrate: senza (o con qualche fattura
+     di fornitori di fine anno), il saldo INPS calcolato sarebbe falso */
+  const annoPrecConDati = appState.entrate.some((e) => annoDi(e.data) === anno - 1);
+  const inpsPagatoAnno = (k, attivo, inps) => {
+    if (!attivo) return 0;
+    const quote = quanteQuoteFisse(k), prec = precedente && precedente[k];
+    if (!annoPrecConDati || !prec || prec.inpsSaldo == null) return cent(inps.totale - inps.fisso + quote * inpsAnno(anno).fisso);
+    const a = accontiVersati(k);
+    const inseriti = ['irpef', 'inps', 'com'].some((c) => a[c] !== '' && a[c] != null);
+    const acconti = +(inseriti ? a : prec.dett).inps || 0;
+    return cent(quote * (inpsAnno(anno - 1).fisso / 4 + inpsAnno(anno).fisso * 3 / 4) + Math.max(0, prec.inpsSaldo) + acconti);
+  };
+  const inpsPagS1 = inpsPagatoAnno('s1', true, inpsS1), inpsPagS2 = inpsPagatoAnno('s2', appState.socio2Inps, inpsS2);
+  const impIrpefS1 = imponibileSocio('s1', q1, cent(Math.max(0, q1 - inpsPagS1)));
   const detrS1 = detrazioniSocio('s1').importo, detrS2 = detrazioniSocio('s2').importo;
   /* Saldo IRPEF dichiarato (dalla dichiarazione o dagli F24 pagati): se c'è,
      l'IRPEF dell'anno è quella vera = saldo + acconti IRPEF + ritenute, e
@@ -2039,7 +2061,7 @@ function renderAll() {
   const addizS1 = calcolaAddizionali(impIrpefS1), addS1 = addizS1.totale;
   const totS1 = cent(irpefS1 + addS1 + inpsS1.totale + inpsCollab);
 
-  const impIrpefS2 = imponibileSocio('s2', q2, cent(Math.max(0, q2 - inpsS2.totale)));
+  const impIrpefS2 = imponibileSocio('s2', q2, cent(Math.max(0, q2 - inpsPagS2)));
   const irpefStimaS2 = cent(Math.max(0, calcolaIrpefScaglioni(impIrpefS2, q2) - detrS2));
   const irpefS2 = irpefVera('s2', irpefStimaS2, ritS2);
   const addizS2 = calcolaAddizionali(impIrpefS2), addS2 = addizS2.totale;
@@ -2113,7 +2135,7 @@ function renderAll() {
     const giugno = cent(Math.max(0, sIrpef) + Math.max(0, sInps) + add.regionale + Math.max(0, sCom) + acc1);
     const riporto = prec ? prec.resto : 0;               // credito avanzato dall'anno prima
     const crediti = cent(Math.max(0, -sIrpef) + Math.max(0, -sInps) + Math.max(0, -sCom) + riporto);
-    versamenti[k] = { saldo: cent(giugno - acc1), acc1, acc2, riporto, stimati: !!stimati, rit, accVersati: cent(accIrpef + accInps + accCom),
+    versamenti[k] = { saldo: cent(giugno - acc1), acc1, acc2, riporto, stimati: !!stimati, rit, accVersati: cent(accIrpef + accInps + accCom), inpsSaldo: sInps,
       dett: { irpef: baseAcc, inps: inpsAcc, com: cent(add.comunale * 0.3) }, ...compensa(giugno, acc2, crediti) };
     return `<div class="mt-2 pt-3 border-t-2 border-dashed border-slate-200 space-y-2.5">` +
       titoloInps(`Versamenti F24 per il ${appState.anno}`) +
@@ -2182,10 +2204,20 @@ function renderAll() {
     `<div class="flex justify-between gap-3 text-sm"><span class="font-semibold text-slate-700">Netto al mese (÷ 12):</span><span class="font-bold ${netto < 0 ? 'text-rose-600' : 'text-emerald-700'} whitespace-nowrap">${fmtEuro(netto / 12)}</span></div>` +
     `</div>`;
 
+  // quali contributi INPS riducono l'imponibile IRPEF, e da dove viene la cifra
+  const rigaInpsDedotto = (k, pagato) => datoSocio(k, 'imponibileDich') != null
+    ? riga('Imponibile IRPEF della dichiarazione (rigo RN4):', fmtEuro(datoSocio(k, 'imponibileDich')), 'text-slate-500')
+    : inpsDedotto(k) != null
+      ? riga(`Contributi INPS pagati nel ${anno} e dedotti (dichiarazione, rigo RP21):`, '- ' + fmtEuro(inpsDedotto(k)), 'text-emerald-700')
+      : !(pagato > 0) ? ''
+      : annoPrecConDati && precedente && precedente[k] && precedente[k].inpsSaldo != null
+        ? riga(`Contributi INPS pagati nel ${anno} e dedotti (4ª rata fissa ${anno - 1}, 3 rate fisse ${anno}${quanteQuoteFisse(k) > 1 ? ` per ${quanteQuoteFisse(k)} persone` : ''}, saldo ${anno - 1} e acconti ${anno}):`, '- ' + fmtEuro(pagato), 'text-emerald-700')
+        : riga(`Contributi INPS del ${anno} dedotti (senza il ${anno - 1} non si sa quanto è stato pagato nell'anno):`, '- ' + fmtEuro(pagato), 'text-amber-700');
   $('dettaglio-socio1').innerHTML =
     riga(`Quota del reddito fiscale SNC (${fmtPct(quotaS1())}):`, fmtEuro(q1), 'font-bold text-slate-900') +
     righeInps(inpsS1, s.s1Nome) +
     righeCollab() +
+    rigaInpsDedotto('s1', inpsPagS1) +
     riga('Imponibile netto IRPEF:', fmtEuro(impIrpefS1), 'font-bold text-slate-800', 'pt-2 border-t border-slate-100') +
     riga('IRPEF lorda (scaglioni sull\'imponibile):', fmtEuro(irpefLorda(impIrpefS1))) +
     (impIrpefS1 > 0 && detrazioneImpresa(q1) > 0 ? riga(`Detrazione redditi d'impresa (sul reddito complessivo di ${fmtEuro(q1)}):`, '- ' + fmtEuro(Math.min(detrazioneImpresa(q1), irpefLorda(impIrpefS1))), 'text-emerald-700') : '') +
@@ -2201,6 +2233,7 @@ function renderAll() {
   $('dettaglio-socio2').innerHTML =
     riga(`Quota del reddito fiscale SNC (${fmtPct(quotaS2())}):`, fmtEuro(q2), 'font-bold text-slate-900') +
     righeInps(inpsS2, s.s2Nome) +
+    rigaInpsDedotto('s2', inpsPagS2) +
     riga('Imponibile netto IRPEF:', fmtEuro(impIrpefS2), 'font-bold text-slate-800', 'pt-2 border-t border-slate-100') +
     riga('IRPEF lorda (scaglioni sull\'imponibile):', fmtEuro(irpefLorda(impIrpefS2))) +
     (impIrpefS2 > 0 && detrazioneImpresa(q2) > 0 ? riga(`Detrazione redditi d'impresa (sul reddito complessivo di ${fmtEuro(q2)}):`, '- ' + fmtEuro(Math.min(detrazioneImpresa(q2), irpefLorda(impIrpefS2))), 'text-emerald-700') : '') +

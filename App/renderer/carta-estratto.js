@@ -168,6 +168,38 @@
     return { movimenti, info };
   }
 
+  /* Stampa «Saldi e Movimenti» dell'home banking (Banca Popolare di Sondrio):
+     ogni movimento è [tipo] / data operazione [testo] / «Contabilizzato» data
+     contabile ... importo +/- EUR / ora [esercente] / [esercente] */
+  function movimentiSaldiMovimenti(righe) {
+    const T = righe.map((r) => r.testo);
+    const conta = T.map((t, i) => (/^Contabilizzato\b/.test(t) ? i : -1)).filter((i) => i >= 0);
+    const inizioData = (t) => DATA.exec((t.split(' ')[0]) || '');
+    const ora = /^\d{2}\.\d{2}\.\d{2}\b\s*/;
+    const scarto = (t) => /^(Data|Stato|Operazione|Movimenti|#|©|Saldi|Codice IBAN|Numero|Altro periodo)\b/i.test(t) || /Banca Popolare/i.test(t);
+    const tipoDi = (t) => /^(?:MasterCard|Maestro|Visa|Storno|Prelievo|Pagamento)\b|^Comm\./i.test(t);
+    const inizi = conta.map((i) => (i >= 2 && tipoDi(T[i - 2]) ? i - 2 : i - 1));
+    const movimenti = [];
+    conta.forEach((i, k) => {
+      const rData = T[i - 1] || '', md = inizioData(rData);
+      if (!md) return;
+      const data = iso(md[1], md[2], md[3]);
+      const m = /(\d{1,3}(?:\.\d{3})*,\d{2})\s*([-+])\s*EUR\b/.exec(T[i]);
+      if (!data || !m) return;
+      const importo = r2((m[2] === '-' ? -1 : 1) * importoDa(m[1]));
+      const tipo = inizi[k] === i - 2 ? T[i - 2] : '';
+      const fine = k + 1 < conta.length ? inizi[k + 1] : T.length;
+      const coda = T.slice(i + 1, fine).filter((t) => !scarto(t) && !/^Cambio\b/i.test(t))
+        .map((t) => t.replace(ora, '').replace(/^\d{10,}/, '').replace(/\s*Imp\. Ori\..*$/i, '').trim()).filter(Boolean);
+      const testoData = rData.slice(md[0].length).replace(/\bDel \d{2}\.\d{2}\.\d{2}.*$/i, '').trim();
+      let desc;
+      if (/Pagamento (POS|area|extra)/i.test(tipo) && !/^Storno|^Comm\./i.test(tipo) && coda.length) desc = coda.join(' - ');
+      else desc = [tipo || testoData, ...coda].filter(Boolean).join(' - ');
+      movimenti.push({ data, desc: pulisci(desc) || 'Movimento carta', importo, provvisorio: !/^Contabilizzato/.test(T[i]) });
+    });
+    return movimenti;
+  }
+
   // ------------------------------------------------------------ tabelle (Excel, CSV, HTML)
   function movimentiDaTabella(righe) {
     const norm = (v) => pulisci(v).toLowerCase();
@@ -279,7 +311,8 @@
       if (inizio.startsWith('%PDF-')) {
         const righe = await righeDelPdf(bytes);
         if (!righe.length) throw new Error('il PDF non contiene testo (è una scansione?)');
-        const { movimenti, info } = movimentiDaPdf(righe);
+        let { movimenti, info } = movimentiDaPdf(righe);
+        if (!movimenti.length) { movimenti = movimentiSaldiMovimenti(righe); info = { saldi: [], totale: null }; }
         if (!movimenti.length) throw new Error('nessun movimento riconosciuto nel PDF');
         estratti.push({ file: nome, tipo: 'pdf', movimenti, ...riepilogo(movimenti, info), bytes: bytes.slice() });
       } else if (bytes[0] === 0x50 && bytes[1] === 0x4b) {

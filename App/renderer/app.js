@@ -28,6 +28,7 @@ const CATEGORIE_SPESA = {
   trasferta_0_75:   { label: 'Vitto e alloggio in trasferta (ristoranti, hotel)',       ivaDetPct: 1.0, costoDedPct: 0.75, badge: 'IVA 100% con fattura | Costo 75%' },
   iva_estera_0_100: { label: 'Fornitore estero che ha addebitato l\'IVA italiana come a un privato (OSS)', ivaDetPct: 0.0, costoDedPct: 1.0, badge: 'IVA 0% (va a costo) | Costo 100%' },
   interessi_passivi: { label: 'Interessi passivi bancari (fido, scoperto di conto)',   ivaDetPct: 0.0, costoDedPct: 1.0,  badge: 'Esente IVA | Costo 100% (non deducibile IRAP)' },
+  sanzioni_0_0:     { label: 'Sanzioni e interessi per pagamenti in ritardo (multe, ravvedimento, bollo arretrato)', ivaDetPct: 0.0, costoDedPct: 0.0, badge: 'Senza IVA | Non deducibile' },
   // polizze (tab Polizze/Assicurazioni): premi esenti IVA art. 10
   polizza_100:         { label: 'Polizza dell\'attività (RC, incendio/furto negozio, merce, furgone N1)', ivaDetPct: 0.0, costoDedPct: 1.0, badge: 'Esente IVA | Costo 100%', breve: 'Attività' },
   polizza_auto_20:     { label: 'Polizza auto usata anche privatamente dai soci (RCA, furto/incendio)', ivaDetPct: 0.0, costoDedPct: 0.2, badge: 'Esente IVA | Costo 20%', breve: 'Auto promiscua' },

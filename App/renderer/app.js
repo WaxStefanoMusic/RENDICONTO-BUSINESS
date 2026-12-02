@@ -543,6 +543,17 @@ function calcAcquistoBreakdown(item) {
 
 /* L'autofattura TD17/TD18 va mandata allo SDI entro il 15 del mese dopo
    il ricevimento della fattura estera: qui si conta dalla data del documento. */
+/* Data da cui vale la detrazione IVA: quella di ricezione (SDI) se è dopo la data
+   della fattura, altrimenti la data della fattura. */
+function dataIva(item) {
+  return item.ricezione && item.ricezione > item.data ? item.ricezione : item.data;
+}
+function notaRicezione(item) {
+  if (annoDi(dataIva(item)) === annoDi(item.data)) return '';
+  const quando = item.ricezioneSoloAnno ? `nel ${annoDi(item.ricezione)} (non è nell'elenco ${annoDi(item.data)} dell'Agenzia)` : `il ${fmtData(item.ricezione)}`;
+  return `<div class="mt-1 text-[11px] text-amber-700">Ricevuta ${quando}: l'IVA si detrae nel ${annoDi(item.ricezione)}, il costo resta nel ${annoDi(item.data)}.</div>`;
+}
+
 function termineAutofattura(item) {
   if (item.provenienza !== 'UE_MERCE' && item.provenienza !== 'CH_SERVIZI') return '';
   const [a, m] = String(item.data).split('-').map(Number);
@@ -1823,13 +1834,25 @@ function renderAll() {
   const vociCarta = [], vociScal = [];
   let interessiPassivi = 0;          // non deducibili ai fini IRAP
   const htmlSp = { fo: '', es: '', acq: '', po: '' };
+  /* L'IVA degli acquisti si detrae quando la fattura è RICEVUTA (art. 19 e 25 DPR 633/72):
+     una fattura di dicembre arrivata a gennaio va nell'IVA dell'anno dopo, il costo
+     resta nell'anno della fattura. Qui si aggiungono quelle dell'anno prima arrivate quest'anno. */
+  for (const item of appState.acquisti) {
+    if (annoDi(item.data) !== anno - 1 || annoDi(dataIva(item)) !== anno) continue;
+    const b = calcAcquistoBreakdown(item), qi = getTrimestre(dataIva(item));
+    ivaTrim[qi].debito += b.ivaDebitoRC; ivaTrim[qi].credito += b.ivaDetraibile;
+  }
+  for (const item of appState.parcelle) {
+    if (annoDi(item.data) !== anno - 1 || annoDi(dataIva(item)) !== anno) continue;
+    ivaTrim[getTrimestre(dataIva(item))].credito += calcParcella(item).iva;
+  }
   for (const item of acquisti) {
     const b = calcAcquistoBreakdown(item);
     const q = getTrimestre(item.data);
     if (item.categoria === 'interessi_passivi') interessiPassivi += calcAcquistoBreakdown(item).costoDeducibile;
     const p = item.sezione === 'fornitori' ? 'fo' : item.sezione === 'estero' ? 'es' : item.sezione === 'polizze' ? 'po' : item.sezione === 'carta' ? 'ca' : item.sezione === 'scalare' ? 'sc' : 'acq';
     totCostiDeducibili += b.costoDeducibile;
-    ivaTrim[q].debito += b.ivaDebitoRC; ivaTrim[q].credito += b.ivaDetraibile;
+    if (annoDi(dataIva(item)) === anno) { const qi = getTrimestre(dataIva(item)); ivaTrim[qi].debito += b.ivaDebitoRC; ivaTrim[qi].credito += b.ivaDetraibile; }
     totSp[p].det += b.ivaDetraibile; totSp[p].ded += b.costoDeducibile;
     if (p === 'po') { totSp.po.premi += b.imponibile + b.ivaDocumento; htmlSp.po += rigaPolizza(item, b); continue; }
     if (p === 'ca') { vociCarta.push({ item, b }); continue; }
@@ -1837,7 +1860,7 @@ function renderAll() {
     htmlSp[p] += `<tr data-voce="acquisto:${item.id}" class="hover:bg-slate-50/80 transition">
       <td class="py-3 px-4 whitespace-nowrap text-slate-600">${fmtData(item.data)}</td>
       <td class="py-3 px-4 font-semibold text-slate-500">Q${q}</td>
-      <td class="py-3 px-4 min-w-[220px]"><div class="font-medium text-slate-900">${esc(item.desc)}${item.xml ? badgeXml('acquisto:' + item.id, item) : ''}</div>${PROV[item.provenienza] || ''}${termineAutofattura(item)}</td>
+      <td class="py-3 px-4 min-w-[220px]"><div class="font-medium text-slate-900">${esc(item.desc)}${item.xml ? badgeXml('acquisto:' + item.id, item) : ''}</div>${PROV[item.provenienza] || ''}${termineAutofattura(item)}${notaRicezione(item)}</td>
       <td class="py-3 px-4 text-xs text-slate-600 min-w-[140px]">${b.rule.badge}</td>
       <td class="py-3 px-4 text-right font-bold text-slate-900 whitespace-nowrap">${fmtEuro(b.imponibile + b.ivaDocumento)}</td>
       <td class="py-3 px-4 text-right font-medium text-slate-800 whitespace-nowrap">${fmtEuro(b.imponibile)}</td>
@@ -1871,7 +1894,7 @@ function renderAll() {
     const b = calcParcella(item);
     const q = getTrimestre(item.data);
     totCostiDeducibili += b.costoDeducibile;
-    ivaTrim[q].credito += b.iva;
+    if (annoDi(dataIva(item)) === anno) ivaTrim[getTrimestre(dataIva(item))].credito += b.iva;
     paSpeso += b.totale; paNetto += b.netto; paCosto += b.costoDeducibile;
     const sc = scadenzaRitenuta(item.pagamento);
     let stato;

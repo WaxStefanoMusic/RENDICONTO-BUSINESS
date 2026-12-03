@@ -3726,10 +3726,13 @@ function collegaCartaFatture() {
     const tot = Math.round(-importo * 100);
     // l'autofattura di un acquisto dall'estero si emette dopo il pagamento, anche settimane dopo
     const vicina = (a) => (a.sezione === 'estero' ? a.data >= v.data && giorni(a.data, v.data) <= GIORNI_AUTOFATTURA : giorni(a.data, v.data) <= GIORNI_CARTA_FATTURA);
-    const f = fatture.filter((a) => !usate.has(a.id) && Math.abs(totaleFattura(a) - tot) <= 2 && vicina(a))
+    // una fattura divisa in più righe (es. toner + caffè) si paga col totale del documento
+    const totDoc = (a) => (a.totaleDoc != null ? Math.round(+a.totaleDoc * 100) : null);
+    const f = fatture.filter((a) => !usate.has(a.id) && (Math.abs(totaleFattura(a) - tot) <= 2 || (totDoc(a) != null && Math.abs(totDoc(a) - tot) <= 2)) && vicina(a))
       .sort((a, b) => giorni(a.data, v.data) - giorni(b.data, v.data))[0];
     if (!f) continue;
     usate.add(f.id);
+    if (f.xml) for (const a of fatture) if (a.xml === f.xml) usate.add(a.id);
     v.carta.categoriaPrima = v.categoria; v.carta.fattura = f.id; v.categoria = 'carta_fatturata'; cambiate++;
   }
   return cambiate;

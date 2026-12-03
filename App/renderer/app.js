@@ -2309,6 +2309,17 @@ function renderAll() {
     righeNetto(quotaS2(), q2, irapS2, dedS2, l2, totS2, nettoS2, inailS2, inpsS2PagatoDaS1 > 0 ? riga(`INPS fisso pagato da ${esc(s.s1Nome)}:`, '+ ' + fmtEuro(inpsS2PagatoDaS1), 'font-semibold text-emerald-700') : '') +
     righeVersamenti('s2', irpefS2, inpsS2.eccedenza, addizS2, ritS2, inpsAccS2);
 
+  // tab INAIL: premio di ogni socio, totale tra i costi deducibili e le 4 rate
+  $('inail-riepilogo').innerHTML = inailTot > 0
+    ? (+inail.s1 > 0 ? riga(`Premio di ${esc(s.s1Nome)}:`, fmtEuro(+inail.s1), 'text-slate-700') : '') +
+      (+inail.s2 > 0 ? riga(`Premio di ${esc(s.s2Nome)}:`, fmtEuro(+inail.s2), 'text-slate-700') : '') +
+      `<div class="flex justify-between gap-3 pt-2 border-t border-slate-200"><span class="font-bold text-slate-900">INAIL ${appState.anno} tra i costi deducibili:</span><span class="font-extrabold text-rose-600 whitespace-nowrap">${fmtEuro(inailTot)}</span></div>` +
+      (redditoDich != null ? riga('Il reddito dichiarato (quadro RN) lo comprende già.', '', 'text-slate-500') : '') +
+      (() => { const r = cent(inailTot / 4), u = cent(inailTot - 3 * r);
+        return '<p class="pt-2 text-xs font-bold uppercase text-slate-500">Se pagato in 4 rate <span class="normal-case font-normal">(dalla 2ª si aggiungono piccoli interessi)</span></p>' +
+          ['16 febbraio', '16 maggio', '20 agosto', '16 novembre'].map((d, i) => riga(`${d} ${appState.anno}:`, fmtEuro(i < 3 ? r : u), 'text-slate-700')).join(''); })()
+    : `<p class="text-slate-500">Nessun premio INAIL inserito per il ${appState.anno}.</p>`;
+
   $('dettaglio-societa').innerHTML =
     riga(risultato < 0 ? 'Perdita fiscale SNC (reddito fiscale):' : 'Reddito fiscale SNC (base di IRPEF e INPS dei soci):', fmtEuro(risultato), risultato < 0 ? 'font-bold text-rose-600' : 'font-bold text-slate-900') +
     (redditoDich != null ? riga('Dalle registrazioni sarebbe (non usato):', fmtEuro(risultatoConti), 'text-slate-500') : '') +
@@ -2321,7 +2332,6 @@ function renderAll() {
         riga('Stima dell\'app (non usata):', fmtEuro(irapStimata), 'text-slate-500')
       : riga('Deduzione base IRAP stimata:', '- ' + fmtEuro(s.irapDed), 'font-semibold text-emerald-700') +
         riga(`IRAP (${fmtPct(s.irap)}):`, fmtEuro(irapSocieta), 'font-bold text-slate-900')) +
-    (inailTot > 0 ? riga(`INAIL ${appState.anno} dei soci (già tra i costi deducibili):`, fmtEuro(inailTot), 'text-slate-500') : '') +
     `<div class="flex justify-between gap-3 pt-3 border-t border-slate-200 text-sm"><span class="font-bold text-slate-900">Imposta della società (IRAP):</span><span class="font-extrabold text-rose-600 whitespace-nowrap">${fmtEuro(impSocieta)}</span></div>` +
     (() => {
       const valIrap = fiscaleAnno().irap, prec = precedente && precedente.soc;
@@ -2706,8 +2716,8 @@ document.addEventListener('keydown', (e) => {
    in futuro vengono proposte direttamente in quel tab. */
 const SPOSTABILI = ['fatture', 'fornitori', 'estero', 'spese', 'polizze', 'commercialista'];
 const NOMI_TAB = {
-  fatture: '2. Fatture emesse', fornitori: '4. Fatture ricevute fornitori', estero: '5. Autofatture/Fatture estere',
-  spese: '6. Abbonamenti/Acquisti/Spese', polizze: '7. Polizze/Assicurazioni', commercialista: '10. Commercialista',
+  fatture: '2. Fatture emesse', fornitori: '5. Fatture ricevute fornitori', estero: '6. Autofatture/Fatture estere',
+  spese: '7. Abbonamenti/Acquisti/Spese', polizze: '8. Polizze/Assicurazioni', commercialista: '13. Commercialista',
 };
 const TAB_DI_DEST = { fatture: 'fatture', fornitori: 'fornitori', estero: 'estero', spese: 'acquisti', polizze: 'polizze', commercialista: 'commercialista' };
 const COLLEZIONE = { entrata: 'entrate', acquisto: 'acquisti', parcella: 'parcelle' };
@@ -3371,7 +3381,7 @@ function disegnaVersamentiDash(v, annoDopo, s, iva, extra) {
   const inailTot = extra.inail.s1 + extra.inail.s2;
   const contSoc =
     (inailTot > 0 ? gruppo(`INAIL ${anno}`, 'Premio per i soci: in un\'unica volta a febbraio oppure in 4 rate (dalla 2ª con piccoli interessi).',
-      rate4('soc', RATE_INAIL, inailTot, NOMI_INPS, 'INAIL')) : gruppo(`INAIL ${anno}`, 'Nessun premio inserito: si inserisce nel tab Imposte Società.', '')) +
+      rate4('soc', RATE_INAIL, inailTot, NOMI_INPS, 'INAIL')) : gruppo(`INAIL ${anno}`, 'Nessun premio inserito: si inserisce nel tab INAIL.', '')) +
     imposte('soc', v.soc, `IRAP ${anno}`, 'IRAP');
   const schedaSoc = scheda('soc', 'Società', 'INAIL e IRAP', contSoc);
 
@@ -3473,7 +3483,7 @@ function disegnaVersamentiDash(v, annoDopo, s, iva, extra) {
       ${iva.some((x) => x.acconto && x.daVersare > 0) ? `<p class="text-[11px] text-slate-500 mt-2">Il 4° trimestre è già al netto dell'acconto di dicembre.</p>` : ''}
     </div>
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mt-6">${schede}</div>
-    <p class="text-[11px] text-slate-500 mt-4">Il dettaglio dei calcoli è nei tab Liquidazione IVA, Imposte Società e Imposte Soci &amp; INPS.</p>`;
+    <p class="text-[11px] text-slate-500 mt-4">Il dettaglio dei calcoli è nei tab INAIL, Liquidazione IVA, Imposte Società e Imposte Soci &amp; INPS.</p>`;
 }
 
 function disegnaAvvisiPolizze() {

@@ -2354,6 +2354,11 @@ function renderAll() {
     })();
   versamentiAnno[anno] = versamenti;
 
+  /* il 10% dell'IRAP versata nell'anno (saldo dell'anno prima + acconti), ma
+     non oltre gli interessi passivi: il calcolo si mostra tra parentesi */
+  const dedLordo = cent(irapVersataAnno * 0.1);
+  const testoDedIrap = `10% di ${fmtEuro(irapVersataAnno)} = ${fmtEuro(dedLordo)}` +
+    (dedIrap < dedLordo ? `, ma non oltre gli interessi passivi di ${fmtEuro(interessiPassivi)}` : '');
   $('societa-catena').innerHTML =
     (redditoDich == null
       ? riga(`Ricavi lordi ${appState.anno} (IVA inclusa):`, fmtEuro(totRicaviLordi), 'text-slate-700') +
@@ -2361,12 +2366,10 @@ function renderAll() {
         riga('Ricavi imponibili:', fmtEuro(totRicaviImp), 'font-semibold text-slate-900', 'pt-1 border-t border-slate-100') +
         riga(`Costi deducibili (${inailTot > 0 ? `con l'INAIL di ${fmtEuro(inailTot)}, ` : ''}senza IRAP):`, '- ' + fmtEuro(costiReali), 'font-semibold text-rose-600')
       : riga('Reddito dichiarato (quadro RN, INAIL già tolto):', fmtEuro(risultato), 'text-slate-700')) +
-    riga(utileLordoSoc < 0 ? 'Perdita lorda società:' : 'Utile lordo società:', fmtEuro(utileLordoSoc), utileLordoSoc < 0 ? 'font-bold text-rose-600' : 'font-bold text-slate-900', 'pt-1 border-t border-slate-100') +
-    (dedApplicata > 0
-      ? riga(`Deduzione del 10% dell'IRAP (solo fiscale, non è una spesa):`, '- ' + fmtEuro(dedApplicata), 'text-slate-500') +
-        riga('Reddito fiscale (base di IRPEF e INPS dei soci):', fmtEuro(risultato), 'text-slate-500')
-      : '') +
+    (dedApplicata > 0 ? riga(`10% dell'IRAP versata nel ${appState.anno} (${testoDedIrap}), dedotto:`, '- ' + fmtEuro(dedApplicata), 'font-semibold text-rose-600') : '') +
+    riga(risultato < 0 ? 'Perdita lorda società/Perdita fiscale:' : 'Utile lordo società/Reddito fiscale:', fmtEuro(risultato), risultato < 0 ? 'font-bold text-rose-600' : 'font-bold text-slate-900', 'pt-1 border-t border-slate-100') +
     riga(irapDich != null ? `IRAP ${appState.anno} dichiarata (Modello IRAP):` : `IRAP ${appState.anno} (${fmtPct(s.irap)}, calcolo qui accanto):`, '- ' + fmtEuro(irapSocieta), 'font-semibold text-rose-600') +
+    (dedApplicata > 0 ? riga(`10% dell'IRAP riaggiunto (si deduce dalle tasse, ma non è una spesa):`, '+ ' + fmtEuro(dedApplicata), 'font-semibold text-emerald-700') : '') +
     `<div class="mt-2 pt-3 border-t-2 border-dashed border-slate-200 space-y-2.5">` +
     titoloInps(`Utile dopo l'IRAP (${fmtEuro(utileNettoSoc)}), diviso tra i soci`) +
     riga(`${esc(s.s1Nome)} (${fmtPct(quotaS1())}):`, fmtEuro(l1), 'font-semibold text-slate-900') +
@@ -2383,22 +2386,28 @@ function renderAll() {
   // utili in verde (dal più scuro al più chiaro), in rosso se negativi
   const colore = (id, v, verde) => { $(id).classList.toggle(verde, v >= 0); $(id).classList.toggle('text-rose-600', v < 0); };
   $('kpi-costi').textContent = fmtEuro(costiReali);
-  $('kpi-utile').textContent = fmtEuro(utileLordoSoc);
-  colore('kpi-utile', utileLordoSoc, 'text-emerald-800');
-  $('kpi-utile-titolo').textContent = utileLordoSoc < 0 ? 'Perdita lorda società' : 'Utile lordo società';
+  $('kpi-dedirap').textContent = fmtEuro(dedIrap);
+  $('kpi-dedirap-sub').textContent = dedIrap > 0
+    ? `Il 10% dell'IRAP versata nel ${appState.anno} verrà dedotto (${testoDedIrap}).` + (redditoDich != null ? ' È già compreso nel reddito dichiarato.' : '')
+    : redditoDich != null ? `Vale il reddito dichiarato, che comprende già l'eventuale deduzione.`
+    : irapVersataAnno > 0 ? `Nessuna deduzione: spetta solo se la società ha interessi passivi.` : `Nessuna IRAP versata nel ${appState.anno}.`;
+  $('kpi-utile').textContent = fmtEuro(risultato);
+  colore('kpi-utile', risultato, 'text-emerald-800');
+  $('kpi-utile-titolo').textContent = risultato < 0 ? 'Perdita lorda società/Perdita fiscale' : 'Utile lordo società/Reddito fiscale';
   $('kpi-utile-sub').textContent = 'Da qui si calcolano le tasse (IRAP, IRPEF, INPS e acconti).' + (redditoDich != null ? ' È il reddito dichiarato.' : '');
   $('kpi-soc').textContent = fmtEuro(impSocieta);
-  $('kpi-soc-pct').textContent = utileLordoSoc > 0 ? `${new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(impSocieta / utileLordoSoc * 100)}% dell'utile lordo società` : '';
+  $('kpi-soc-pct').textContent = risultato > 0 ? `${new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(impSocieta / risultato * 100)}% dell'utile lordo/reddito fiscale` : '';
   $('kpi-soc-sub').textContent = 'IRAP pagata dalla società.';
   $('kpi-tasse').textContent = fmtEuro(caricoSoci);
   // quota dell'utile lordo della società che se ne va in imposte e INPS dei soci
-  $('kpi-tasse-pct').textContent = utileLordoSoc > 0
-    ? `${new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(caricoSoci / utileLordoSoc * 100)}% dell'utile lordo società`
+  $('kpi-tasse-pct').textContent = risultato > 0
+    ? `${new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(caricoSoci / risultato * 100)}% dell'utile lordo/reddito fiscale`
     : 'Nessun utile su cui calcolare la percentuale';
   $('kpi-tasse-base').textContent = fmtEuro(risultato);
-  $('kpi-netto-sub').textContent = `Guadagno da spartire tra i soci (${fmtPct(quotaS1())} e ${fmtPct(quotaS2())})`;
+  $('kpi-netto-sub').textContent = `Guadagno da spartire tra i soci (${fmtPct(quotaS1())} e ${fmtPct(quotaS2())})` +
+    (dedApplicata > 0 ? `. Comprende i ${fmtEuro(dedApplicata)} del 10% dell'IRAP: abbassano le tasse ma non sono una spesa.` : '');
   $('kpi-netto').textContent = fmtEuro(utileNettoSoci); colore('kpi-netto', utileNettoSoci, 'text-emerald-500');
-  $('kpi-netto-pct').textContent = utileLordoSoc > 0 ? `${new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(utileNettoSoci / utileLordoSoc * 100)}% dell'utile lordo società` : '';
+  $('kpi-netto-pct').textContent = risultato > 0 ? `${new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(utileNettoSoci / risultato * 100)}% dell'utile lordo/reddito fiscale` : '';
 
   const maxVal = Math.max(totRicaviLordi, 1);
   $('bars').innerHTML =
@@ -2406,9 +2415,10 @@ function renderAll() {
     barra(`IVA a debito ${appState.anno} (va allo Stato)`, totIvaVendite, Math.abs(totIvaVendite) / maxVal * 100, 'bg-rose-300', 'text-rose-600') +
     barra('Ricavi imponibili (senza IVA)', totRicaviImp, Math.abs(totRicaviImp) / maxVal * 100, 'bg-sky-600', 'text-sky-700') +
     barra('Costi deducibili (INAIL compreso, IRAP a parte)', costiReali, costiReali / maxVal * 100, 'bg-amber-500', 'text-amber-700') +
-    (utileLordoSoc < 0
-      ? barra('Perdita lorda società (costi oltre i ricavi)', utileLordoSoc, -utileLordoSoc / maxVal * 100, 'bg-rose-500', 'text-rose-600')
-      : barra('Utile lordo società', utileLordoSoc, utileLordoSoc / maxVal * 100, 'bg-emerald-700', 'text-emerald-800')) +
+    (dedApplicata > 0 ? barra(`10% dell'IRAP versata nel ${appState.anno} (dedotto)`, dedApplicata, dedApplicata / maxVal * 100, 'bg-slate-400', 'text-slate-700') : '') +
+    (risultato < 0
+      ? barra('Perdita lorda società/Perdita fiscale', risultato, -risultato / maxVal * 100, 'bg-rose-500', 'text-rose-600')
+      : barra('Utile lordo società/Reddito fiscale', risultato, risultato / maxVal * 100, 'bg-emerald-700', 'text-emerald-800')) +
     barra(`Imposta della società (IRAP) del ${appState.anno}`, impSocieta, impSocieta / maxVal * 100, 'bg-rose-500', 'text-rose-600') +
     barra(`Carico fiscale + INPS soci del ${appState.anno}`, caricoSoci, caricoSoci / maxVal * 100, 'bg-rose-600', 'text-rose-600') +
     barra(`Utile netto soci (dopo IRPEF, addizionali e INPS del ${appState.anno})`, utileNettoSoci, Math.abs(utileNettoSoci) / maxVal * 100, utileNettoSoci < 0 ? 'bg-rose-500' : 'bg-emerald-300', utileNettoSoci < 0 ? 'text-rose-600' : 'text-emerald-500');

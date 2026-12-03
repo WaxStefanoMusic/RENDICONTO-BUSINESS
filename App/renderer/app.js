@@ -2159,7 +2159,7 @@ function renderAll() {
     const riporto = prec ? prec.resto : 0;               // credito avanzato dall'anno prima
     const crediti = cent(Math.max(0, -sIrpef) + Math.max(0, -sInps) + Math.max(0, -sCom) + riporto);
     versamenti[k] = { saldo: cent(giugno - acc1), acc1, acc2, riporto, stimati: !!stimati, rit, accVersati: cent(accIrpef + accInps + accCom), inpsSaldo: sInps,
-      dett: { irpef: baseAcc, inps: inpsAcc, com: cent(add.comunale * 0.3) }, ...compensa(giugno, acc2, crediti) };
+      dett: { irpef: baseAcc, inps: inpsAcc, com: cent(add.comunale * 0.3) }, ...compensa(giugno, acc2, crediti, k) };
     return `<div class="mt-2 pt-3 border-t-2 border-dashed border-slate-200 space-y-2.5">` +
       titoloInps(`Versamenti F24 per il ${appState.anno}`) +
       (rit > 0 ? riga('Ritenute d\'acconto attribuite:', '- ' + fmtEuro(rit), 'text-emerald-700') : '') +
@@ -2174,19 +2174,25 @@ function renderAll() {
       riga('Saldo addizionale comunale:', importoSaldo(sCom), clsSaldo(sCom)) +
       riga(`1° acconto ${annoDopo} (giugno):`, fmtEuro(acc1)) +
       riga(`2° acconto ${annoDopo} (novembre):`, fmtEuro(acc2)) +
-      righeCompensazione(giugno, acc2, crediti, -sIrpef > 5000);
+      righeCompensazione(giugno, acc2, crediti, -sIrpef > 5000, k);
   };
   /* I crediti dei saldi si usano nell'F24 (compensazione) per pagare quanto
      dovuto a giugno; quello che avanza copre il 2° acconto di novembre e poi
      resta disponibile. Ogni contribuente compensa solo i propri crediti. */
-  const compensa = (giugno, novembre, crediti) => {
-    const usatoGiu = cent(Math.min(crediti, giugno)), restoGiu = cent(crediti - usatoGiu);
+  /* Se nei dati dell'anno dopo c'è quanto credito è stato DAVVERO usato negli F24
+     («compensato»), vale quello: il resto del credito resta disponibile. */
+  const compensatoVero = (k) => { const v = k ? appState.fiscale[anno + 1]?.[k]?.compensato : null; return v === '' || v == null ? null : Math.max(0, +v || 0); };
+  const compensa = (giugno, novembre, crediti, k) => {
+    const vero = compensatoVero(k), usabile = vero == null ? crediti : Math.min(crediti, vero);
+    const usatoGiu = cent(Math.min(usabile, giugno)), restoGiu = cent(crediti - usatoGiu);
+    if (vero != null) { const usatoNov = cent(Math.min(cent(usabile - usatoGiu), novembre)), resto = cent(restoGiu - usatoNov);
+      return { usatoGiu, usatoNov, resto, daGiu: cent(giugno - usatoGiu), daNov: cent(novembre - usatoNov) }; }
     const usatoNov = cent(Math.min(restoGiu, novembre)), resto = cent(restoGiu - usatoNov);
     return { usatoGiu, usatoNov, resto, daGiu: cent(giugno - usatoGiu), daNov: cent(novembre - usatoNov) };
   };
   const versamenti = {};   // per il riquadro del cruscotto
-  const righeCompensazione = (giugno, novembre, crediti, avvisoVisto) => {
-    const { usatoGiu, usatoNov, resto } = compensa(giugno, novembre, crediti);
+  const righeCompensazione = (giugno, novembre, crediti, avvisoVisto, k) => {
+    const { usatoGiu, usatoNov, resto } = compensa(giugno, novembre, crediti, k);
     const totale = (lbl, v, cls) => `<div class="flex justify-between gap-3 text-sm"><span class="font-bold text-slate-900">${lbl}</span><span class="font-extrabold ${cls} whitespace-nowrap">${fmtEuro(v)}</span></div>`;
     if (crediti <= 0) return totale(`Da versare a giugno ${annoDopo}:`, giugno, 'text-indigo-600') + '</div>';
     return riga(`Dovuto a giugno ${annoDopo} prima della compensazione:`, fmtEuro(giugno), 'text-slate-500') +
@@ -2290,7 +2296,7 @@ function renderAll() {
       const [irapAcc1, irapAcc2] = divisoAcconto(irapSocieta > 51.65 ? irapSocieta : 0);   // stesse soglie dell'IRPEF
       const riporto = prec ? prec.resto : 0, crediti = Math.max(0, -saldo) + riporto;
       versamenti.soc = { saldo: Math.max(0, saldo), acc1: irapAcc1, acc2: irapAcc2, riporto, stimati: !!stimato, rit: 0, accVersati: acc,
-        ...compensa(cent(Math.max(0, saldo) + irapAcc1), irapAcc2, crediti) };
+        ...compensa(cent(Math.max(0, saldo) + irapAcc1), irapAcc2, crediti, 'soc') };
       return `<div class="mt-2 pt-3 border-t-2 border-dashed border-slate-200 space-y-2.5">` +
         titoloInps(`IRAP: versamenti F24 per il ${appState.anno}`) +
         (stimato ? riga(`Acconti IRAP del ${appState.anno} (dovuti in base al ${appState.anno - 1}):`, fmtEuro(acc), 'text-slate-500')
@@ -2300,7 +2306,7 @@ function renderAll() {
         riga(`Saldo IRAP (giugno ${annoDopo}):`, importoSaldo(saldo), clsSaldo(saldo)) +
         riga(`1° acconto IRAP ${annoDopo} (giugno):`, fmtEuro(irapAcc1)) +
         riga(`2° acconto IRAP ${annoDopo} (novembre):`, fmtEuro(irapAcc2)) +
-        righeCompensazione(cent(Math.max(0, saldo) + irapAcc1), irapAcc2, crediti, false);
+        righeCompensazione(cent(Math.max(0, saldo) + irapAcc1), irapAcc2, crediti, false, 'soc');
     })();
   versamentiAnno[anno] = versamenti;
 

@@ -19,13 +19,15 @@ const DESKTOP = !!window.gestionale;
 const CATEGORIE_SPESA = {
   merce_100_100:    { label: 'Merce / mobili da rivendere, affitto, utenze, cancelleria', ivaDetPct: 1.0, costoDedPct: 1.0,  badge: 'IVA 100% | Costo 100%' },
   furgone_100_100:  { label: 'Furgone commerciale N1 / trasporto mobili & carburante',    ivaDetPct: 1.0, costoDedPct: 1.0,  badge: 'IVA 100% | Costo 100%' },
-  caffe_0_75:       { label: 'Capsule caffè / acqua / bar / somministrazione ufficio',    ivaDetPct: 0.0, costoDedPct: 0.75, badge: 'IVA 0% (va a costo) | Costo 75%' },
+  // capsule e acqua comprate come merce: IVA indetraibile (art. 19-bis1, lett. f); ristoranti e bar vanno in «trasferta»
+  caffe_0_75:       { label: 'Capsule caffè / acqua per l\'ufficio (alimenti e bevande comprati)', ivaDetPct: 0.0, costoDedPct: 0.75, badge: 'IVA 0% (va a costo) | Costo 75%' },
   omaggi_0_100:     { label: 'Omaggi / ospitalità clienti / rappresentanza',              ivaDetPct: 0.0, costoDedPct: 1.0,  badge: 'IVA 0% | Costo 100% (entro 1,5% ricavi)' },
   tel_mob_50_80:    { label: 'Telefonia mobile aziendale',                                ivaDetPct: 0.5, costoDedPct: 0.8,  badge: 'IVA 50% | Costo 80%' },
   tel_fisso_100_80: { label: 'Telefonia fissa & internet negozio',                        ivaDetPct: 1.0, costoDedPct: 0.8,  badge: 'IVA 100% | Costo 80%' },
   auto_40_20:       { label: 'Auto promiscua soci & carburante / manutenzione',           ivaDetPct: 0.4, costoDedPct: 0.2,  badge: 'IVA 40% | Costo 20%' },
   esente_0_100:     { label: 'Spese bancarie / commissioni / altre esenti art. 10',       ivaDetPct: 0.0, costoDedPct: 1.0,  badge: 'Esente IVA | Costo 100%' },
-  trasferta_0_75:   { label: 'Vitto e alloggio in trasferta (ristoranti, hotel)',       ivaDetPct: 1.0, costoDedPct: 0.75, badge: 'IVA 100% con fattura | Costo 75%' },
+  // pasti al ristorante o al bar (somministrazione) e alberghi: IVA detraibile se inerenti, costo al 75%
+  trasferta_0_75:   { label: 'Vitto e alloggio: ristoranti, bar, pizzerie, hotel',       ivaDetPct: 1.0, costoDedPct: 0.75, badge: 'IVA 100% con fattura | Costo 75%' },
   iva_estera_0_100: { label: 'Fornitore estero che ha addebitato l\'IVA italiana come a un privato (OSS)', ivaDetPct: 0.0, costoDedPct: 1.0, badge: 'IVA 0% (va a costo) | Costo 100%' },
   interessi_passivi: { label: 'Interessi passivi bancari (fido, scoperto di conto)',   ivaDetPct: 0.0, costoDedPct: 1.0,  badge: 'Esente IVA | Costo 100% (non deducibile IRAP)' },
   sanzioni_0_0:     { label: 'Sanzioni e interessi per pagamenti in ritardo (multe, ravvedimento, bollo arretrato)', ivaDetPct: 0.0, costoDedPct: 0.0, badge: 'Senza IVA | Non deducibile' },
@@ -966,7 +968,8 @@ function categoriaDa(f) {
   const nature = f.riepiloghi.map((r) => r.natura).filter(Boolean);
   if (/\b(tim|vodafone|wind|windtre|iliad|very mobile|ho\.? mobile|kena|poste ?mobile)\b|telefon|cellular|\bsim\b|mobile/.test(t)) return 'tel_mob_50_80';
   if (/fastweb|fibra|adsl|internet|linea fissa|telefonia fissa|eolo|tiscali/.test(t)) return 'tel_fisso_100_80';
-  if (/caff[eè]|capsul|bar\b|ristor|acqua minerale|nespresso|lavazza/.test(t)) return 'caffe_0_75';
+  if (/ristor|trattori|pizzeri|osteri|\bbar\b|hotel|albergo|coperto|pizza/.test(t)) return 'trasferta_0_75';
+  if (/caff[eè]|capsul|acqua minerale|nespresso|lavazza/.test(t)) return 'caffe_0_75';
   if (/gasolio|benzina|carburant|diesel|\beni\b|\bq8\b|\bip\b|tamoil|esso|autostrad|telepass/.test(t)) return 'furgone_100_100';
   if (/assicura|polizza|\bbanca\b|bancari|commission|interess/.test(t) || (nature.length && nature.every((n) => n.startsWith('N4')))) return 'esente_0_100';
   return 'merce_100_100';
@@ -3702,7 +3705,8 @@ function categoriaCarta(desc, importo) {
   if (/infocamere|camera di commercio|pagopa|agenzia (delle )?entrate|diritto annuale|inps|comune di/.test(t)) return 'esente_0_100';
   if (/distribut|carburant|benzin|gasolio|\bagip\b|\beni(station)?\b|\bq8\b|tamoil|\besso\b|\bip\b|stazione di servizio|autostrad|telepass|parcheggi|autolavaggio/.test(t)) return 'furgone_100_100';
   if (/hotel|albergo|\bb ?& ?b\b|ostello|agriturismo|locanda|\brist|ristorant|pizzeria|trattoria|osteria|autogrill|mcdonald|burger|sushi|tavola calda|panific|pasticceri/.test(t)) return 'trasferta_0_75';
-  if (/\bbar\b|caff[eè]/.test(t)) return 'caffe_0_75';
+  if (/\bbar\b/.test(t)) return 'trasferta_0_75';
+  if (/caff[eè]/.test(t)) return 'caffe_0_75';
   if (/\b(tim|vodafone|wind|windtre|iliad|very mobile|kena)\b|ricarica telefon/.test(t)) return 'tel_mob_50_80';
   return 'merce_100_100';
 }

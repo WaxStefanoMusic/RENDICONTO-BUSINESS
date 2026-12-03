@@ -4196,7 +4196,10 @@ function riquadriScalare(lista, filtrata) {
       <div class="mt-1 text-[11px] text-slate-500">${sub}</div>
     </div>`;
   const dove = filtrata ? ' · solo i risultati della ricerca' : '';
-  return cella(`Interessi maturati nel ${anno}`, fmtEuro(interessi), `Costo del ${anno} (competenza): la banca li addebita il 1° marzo ${anno + 1}` + dove, 'text-rose-600', true)
+  // interessi di anni prima contati nell'anno dell'addebito (per cassa), come ha fatto il commercialista fino al 2024
+  const altriAnni = [...anniInt].filter((a) => a !== anno).sort();
+  return cella(altriAnni.length ? `Interessi passivi nel costo del ${anno}` : `Interessi maturati nel ${anno}`, fmtEuro(interessi),
+    (altriAnni.length ? `Comprende quelli maturati nel ${altriAnni.join(', ')} e addebitati nel ${anno}, contati per cassa come nella dichiarazione` : `Costo del ${anno} (competenza): la banca li addebita il 1° marzo ${anno + 1}`) + dove, 'text-rose-600', true)
     + cella('Oneri fido e spese', fmtEuro(oneri), 'CFA, commissioni e spese: contano nell\'anno dell\'addebito' + dove)
     + cella('Costo deducibile', fmtEuro(ded), 'Gli interessi passivi non si deducono dall\'IRAP')
     + cella('Fido', ultimo && ultimo.fido != null ? fmtEuro(ultimo.fido) : '—',
@@ -4477,7 +4480,16 @@ function speseDaBanca(anno) {
     const cat = categoriaBanca(m), t = m.descrizione.toUpperCase();
     if (cat === 'banca') {
       if (/COMPETENZE|SPESE ED ONERI/.test(t)) {
-        if (giaRegistrata(m, 10, ['scalare'])) continue;
+        // gli interessi dell'anno prima, addebitati il 1° marzo: con la contabilità ordinaria sono un costo dell'anno in cui maturano
+        const interessi = /INTERESSI DEBITORI|DARE AUTORIZZATE/.test(t);
+        if (giaRegistrata(m, interessi ? 75 : 10, ['scalare'])) continue;
+        if (interessi) {
+          const del = +((/AL 31\/12\/(20\d\d)/.exec(t) || [])[1] || annoDi(m.data) - 1);
+          proposte.push({ ids: [m.id], data: `${del}-12-31`, c: -m.c, sezione: 'scalare', categoria: 'interessi_passivi', scalare: 'interessi', anno: del,
+            desc: `Interessi passivi ${del} sul fido, addebitati il ${fmtData(m.data)} - c/c società`,
+            perche: `Interessi maturati nel ${del}: con la contabilità ordinaria sono un costo del ${del} (competenza), anche se la banca li addebita a marzo. Se il ${del} è già dichiarato, guarda in quale anno li ha messi il commercialista.` });
+          continue;
+        }
         proposte.push({ ids: [m.id], data: m.data, c: -m.c, sezione: 'scalare', categoria: 'esente_0_100', scalare: true,
           desc: `Oneri del fido (CFA) e spese addebitati il ${fmtData(m.data)} - c/c società`, perche: 'Oneri del fido e spese del conto: costo deducibile per intero, esente IVA.' });
       } else {
@@ -4560,7 +4572,7 @@ function registraSpeseBanca(chiavi) {
   for (const p of scelte) {
     appState.acquisti.push({
       id: id++, data: p.data, desc: p.desc, provenienza: 'IT', categoria: p.categoria, imponibile: p.c / 100, iva: 0,
-      sezione: p.sezione, sezioneManuale: true, banca: p.ids, ...(p.scalare ? { scalare: { tipo: 'oneri' } } : {}),
+      sezione: p.sezione, sezioneManuale: true, banca: p.ids, ...(p.scalare === 'interessi' ? { scalare: { tipo: 'interessi', anno: p.anno, conteggio: p.data } } : p.scalare ? { scalare: { tipo: 'oneri' } } : {}),
     });
   }
   appState.acquisti.sort((a, b) => a.data.localeCompare(b.data));

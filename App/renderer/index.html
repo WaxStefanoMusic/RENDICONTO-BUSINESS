@@ -293,7 +293,7 @@
         <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
           <p class="text-xs leading-4 min-h-8 font-semibold uppercase tracking-wider text-slate-400">Costi deducibili fiscali</p>
           <p id="kpi-costi" class="text-2xl font-extrabold text-slate-900 mt-1 break-words">0,00 €</p>
-          <p class="text-xs text-slate-500 mt-1">Al netto delle quote indeducibili. IRAP e INAIL sono più avanti.</p>
+          <p class="text-xs text-slate-500 mt-1">Al netto delle quote indeducibili, INAIL compreso. L'IRAP è più avanti.</p>
         </div>
         <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
           <p id="kpi-utile-titolo" class="text-xs leading-4 min-h-8 font-semibold uppercase tracking-wider text-slate-400">Utile lordo società</p>
@@ -349,7 +349,7 @@
         <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between space-y-5">
           <div>
             <h2 class="text-base font-bold text-slate-900">Imposte della società</h2>
-            <p class="text-xs text-slate-500 mb-3">IRAP e INAIL, pagate dalla società prima di dividere l'utile</p>
+            <p class="text-xs text-slate-500 mb-3">IRAP, pagata dalla società prima di dividere l'utile (l'INAIL è già tra i costi)</p>
             <div id="dash-societa"></div>
             <button data-tab="societa" class="w-full mt-2 mb-5 py-2 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold transition">Apri imposte della società →</button>
             <h2 class="text-base font-bold text-slate-900">Ripartizione soci (trasparenza)</h2>
@@ -1092,7 +1092,7 @@
     <section id="tab-societa" class="tab-content hidden space-y-6">
       <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs">
         <h2 class="text-lg font-bold text-slate-900 mb-1">Dati della società (<span data-anno></span>)</h2>
-        <p class="text-xs text-slate-500 mb-5">Le imposte che paga la società, prima di dividere l'utile tra i soci: IRAP e INAIL. Il premio INAIL si toglie dall'utile e dalla base IRAP (se lo registri già tra le spese, lascia 0 qui). Quando la dichiarazione della società è presentata, il suo reddito (quadro RN) prende il posto di quello calcolato dalle registrazioni. Gli acconti IRAP sono quelli pagati con l'F24 nell'anno (giugno e novembre).</p>
+        <p class="text-xs text-slate-500 mb-5">L'imposta che paga la società prima di dividere l'utile tra i soci è l'IRAP. Il premio INAIL è un costo deducibile: si toglie dai ricavi insieme alle altre spese, quindi abbassa l'utile lordo, il reddito fiscale e la base IRAP (se lo registri già tra le spese, lascia 0 qui). Quando la dichiarazione della società è presentata, il suo reddito (quadro RN) prende il posto di quello calcolato dalle registrazioni. Gli acconti IRAP sono quelli pagati con l'F24 nell'anno (giugno e novembre).</p>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div class="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
             <span class="text-sm font-bold text-slate-900">INAIL <span data-anno></span></span>

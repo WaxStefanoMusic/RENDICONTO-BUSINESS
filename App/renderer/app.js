@@ -2386,6 +2386,7 @@ function renderAll() {
     ? `${new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(caricoSoci / utileLordoSoc * 100)}% dell'utile lordo società`
     : 'Nessun utile su cui calcolare la percentuale';
   $('kpi-tasse-base').textContent = fmtEuro(risultato);
+  $('kpi-netto-sub').textContent = `Guadagno da spartire tra i soci (${fmtPct(quotaS1())} e ${fmtPct(quotaS2())})`;
   $('kpi-netto').textContent = fmtEuro(utileNettoSoci); colore('kpi-netto', utileNettoSoci, 'text-emerald-500');
   $('kpi-netto-pct').textContent = utileLordoSoc > 0 ? `${new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(utileNettoSoci / utileLordoSoc * 100)}% dell'utile lordo società` : '';
 

@@ -1124,6 +1124,37 @@
               </label>
           </div>
         </div>
+        <div class="mt-4 p-4 rounded-xl border border-slate-200 bg-slate-50">
+          <span class="text-sm font-bold text-slate-900">Scritture di chiusura del commercialista (contabilità ordinaria, <span data-anno></span>)</span>
+          <p class="text-xs text-slate-500 mt-1 mb-3">Le fatture e la banca non bastano: a fine anno il commercialista conta il magazzino, gli ammortamenti e i ricavi di competenza (gli acconti dei clienti valgono quando la merce è consegnata). Con questi dati l'utile dell'app arriva a quello del bilancio (quadro RF, rigo RF4) e al reddito (RF66). Lascia vuoto quello che non sai.</p>
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <label class="block text-xs font-semibold text-slate-700">Magazzino al 1° gennaio
+              <input data-fx="chiusura.rimIni" type="number" min="0" step="0.01" placeholder="dall'anno prima" class="mt-1 w-full px-3 py-1.5 rounded-lg border border-slate-300 text-sm text-right bg-white" />
+            </label>
+            <label class="block text-xs font-semibold text-slate-700">Magazzino al 31 dicembre (inventario, RS100)
+              <input data-fx="chiusura.rimFin" type="number" min="0" step="0.01" placeholder="non inserito" class="mt-1 w-full px-3 py-1.5 rounded-lg border border-slate-300 text-sm text-right bg-white" />
+            </label>
+            <label class="block text-xs font-semibold text-slate-700">Ricavi del bilancio (RS116, IRAP IP1)
+              <input data-fx="chiusura.ricavi" type="number" min="0" step="0.01" placeholder="quelli fatturati" class="mt-1 w-full px-3 py-1.5 rounded-lg border border-slate-300 text-sm text-right bg-white" />
+            </label>
+            <label class="block text-xs font-semibold text-slate-700">Contributi e altri proventi (IRAP IP3)
+              <input data-fx="chiusura.proventi" type="number" min="0" step="0.01" placeholder="0,00" class="mt-1 w-full px-3 py-1.5 rounded-lg border border-slate-300 text-sm text-right bg-white" />
+            </label>
+            <label class="block text-xs font-semibold text-slate-700">Ammortamenti (IRAP IP7)
+              <input data-fx="chiusura.ammortamenti" type="number" min="0" step="0.01" placeholder="0,00" class="mt-1 w-full px-3 py-1.5 rounded-lg border border-slate-300 text-sm text-right bg-white" />
+            </label>
+            <label class="block text-xs font-semibold text-slate-700">Altri costi di chiusura (interessi, oneri)
+              <input data-fx="chiusura.altriCosti" type="number" min="0" step="0.01" placeholder="0,00" class="mt-1 w-full px-3 py-1.5 rounded-lg border border-slate-300 text-sm text-right bg-white" />
+            </label>
+            <label class="block text-xs font-semibold text-slate-700">Variazioni fiscali in aumento (RF32)
+              <input data-fx="chiusura.varAumento" type="number" min="0" step="0.01" placeholder="0,00" class="mt-1 w-full px-3 py-1.5 rounded-lg border border-slate-300 text-sm text-right bg-white" />
+            </label>
+            <label class="block text-xs font-semibold text-slate-700">Variazioni fiscali in diminuzione (RF56)
+              <input data-fx="chiusura.varDiminuzione" type="number" min="0" step="0.01" placeholder="0,00" class="mt-1 w-full px-3 py-1.5 rounded-lg border border-slate-300 text-sm text-right bg-white" />
+            </label>
+          </div>
+          <div id="chiusura-conti" class="mt-3 space-y-1.5 text-xs sm:text-sm"></div>
+        </div>
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">

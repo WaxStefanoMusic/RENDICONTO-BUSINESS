@@ -1655,6 +1655,10 @@ function syncControlsFromState() {
     const [k, campo] = el.dataset.fx.split('.');
     const v = campo ? fiscaleAnno()[k]?.[campo] : fiscaleAnno()[k];
     el.value = v == null || v === '' ? '' : v;
+    if (k === 'chiusura' && campo === 'rimIni') {
+      const p = fiscaleAnno(appState.anno - 1).chiusura?.rimFin;
+      el.placeholder = p === '' || p == null ? 'non inserito' : `${fmtEuro(+p)} (dal ${appState.anno - 1})`;
+    }
     if (k === 'soc' && campo === 'ritenute') {
       const rb = ritenuteBanca(appState.anno);
       el.placeholder = rb > 0 ? `${fmtEuro(rb)} (dalla banca)` : '0,00';
@@ -2028,7 +2032,34 @@ function renderAll() {
   const dich = fiscaleAnno().soc || {};
   const redditoDich = dich.reddito === '' || dich.reddito == null ? null : +dich.reddito;
   const risultatoConti = cent(totRicaviImp - totCostiDeducibili);
-  const risultato = redditoDich != null ? redditoDich : risultatoConti;
+  /* Scritture di chiusura (contabilità ordinaria): magazzino, ricavi di competenza,
+     ammortamenti, altri costi e variazioni fiscali del commercialista. Portano
+     l'utile delle registrazioni all'utile di bilancio (RF4) e al reddito (RF66). */
+  const numV = (v) => v === '' || v == null ? null : +v;
+  const chi = fiscaleAnno().chiusura || {};
+  const rimIni = numV(chi.rimIni) ?? numV(fiscaleAnno(anno - 1).chiusura?.rimFin);
+  const rimFin = numV(chi.rimFin);
+  const chiusuraUsata = ['rimFin', 'ricavi', 'proventi', 'ammortamenti', 'altriCosti', 'varAumento', 'varDiminuzione'].some((c) => numV(chi[c]) != null);
+  const rettRicavi = numV(chi.ricavi) != null ? cent(numV(chi.ricavi) - totRicaviImp) : 0;
+  const varRim = rimFin != null && rimIni != null ? cent(rimFin - rimIni) : 0;
+  const utileBilancio = cent(risultatoConti + rettRicavi + varRim + (numV(chi.proventi) || 0) - (numV(chi.ammortamenti) || 0) - (numV(chi.altriCosti) || 0));
+  const redditoChiusura = cent(utileBilancio + (numV(chi.varAumento) || 0) - (numV(chi.varDiminuzione) || 0));
+  const risultato = redditoDich != null ? redditoDich : chiusuraUsata ? redditoChiusura : risultatoConti;
+  $('chiusura-conti').innerHTML = !chiusuraUsata ? '' :
+    riga('Utile dalle registrazioni (fatture, banca, cassa):', fmtEuro(risultatoConti), 'text-slate-700') +
+    (rettRicavi ? riga(`Ricavi di competenza (${fmtEuro(numV(chi.ricavi))} in bilancio, ${fmtEuro(totRicaviImp)} fatturati):`, (rettRicavi > 0 ? '+ ' : '- ') + fmtEuro(Math.abs(rettRicavi)), rettRicavi > 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-rose-600') : '') +
+    (rimFin != null && rimIni == null ? riga('Variazione del magazzino:', 'manca il magazzino al 1° gennaio', 'text-amber-700')
+      : varRim ? riga(`Variazione del magazzino (da ${fmtEuro(rimIni)} a ${fmtEuro(rimFin)}):`, (varRim > 0 ? '+ ' : '- ') + fmtEuro(Math.abs(varRim)), varRim > 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-rose-600') : '') +
+    (numV(chi.proventi) ? riga('Contributi e altri proventi:', '+ ' + fmtEuro(numV(chi.proventi)), 'font-semibold text-emerald-700') : '') +
+    (numV(chi.ammortamenti) ? riga('Ammortamenti:', '- ' + fmtEuro(numV(chi.ammortamenti)), 'font-semibold text-rose-600') : '') +
+    (numV(chi.altriCosti) ? riga('Altri costi di chiusura:', '- ' + fmtEuro(numV(chi.altriCosti)), 'font-semibold text-rose-600') : '') +
+    riga('Utile di bilancio (RF4):', fmtEuro(utileBilancio), 'font-bold text-slate-900', 'pt-1 border-t border-slate-200') +
+    (numV(chi.varAumento) ? riga('Variazioni fiscali in aumento:', '+ ' + fmtEuro(numV(chi.varAumento)), 'font-semibold text-slate-700') : '') +
+    (numV(chi.varDiminuzione) ? riga('Variazioni fiscali in diminuzione:', '- ' + fmtEuro(numV(chi.varDiminuzione)), 'font-semibold text-slate-700') : '') +
+    riga('Reddito d\'impresa (RF66):', fmtEuro(redditoChiusura), 'font-bold text-slate-900', 'pt-1 border-t border-slate-200') +
+    (redditoDich == null ? ''
+      : cent(redditoChiusura - redditoDich) === 0 ? riga('Reddito dichiarato (quadro RN):', fmtEuro(redditoDich) + ' ✓ combacia', 'font-bold text-emerald-700')
+      : riga('Reddito dichiarato (quadro RN):', `${fmtEuro(redditoDich)} (differenza ${fmtEuro(cent(redditoChiusura - redditoDich))})`, 'font-bold text-rose-600'));
   /* ritenute subite dalla società, divise tra i soci: quelle della dichiarazione o,
      finché non c'è, quelle trattenute dalla banca sui bonifici (tab Estratto conto bancario) */
   const ritenute = dich.ritenute === '' || dich.ritenute == null ? ritenuteBanca(anno) : +dich.ritenute || 0;

@@ -884,7 +884,7 @@
 
     <section id="tab-scalare" class="tab-content hidden space-y-6">
       <div class="no-print rounded-2xl border border-dashed border-amber-300 bg-amber-50/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <p class="text-xs sm:text-sm text-amber-900"><strong>Carica il PDF dell'estratto conto scalare</strong> (il conteggio delle competenze del conto, anche dentro uno ZIP): l'app divide gli <strong>oneri del fido, le commissioni e le spese</strong>, addebitati subito, dagli <strong>interessi passivi dell'anno</strong>, che la banca addebita il 1° marzo dell'anno dopo. Ognuno conta come costo nell'anno in cui viene addebitato. Puoi anche trascinare il PDF qui sopra.</p>
+        <p class="text-xs sm:text-sm text-amber-900"><strong>Carica il PDF dell'estratto conto scalare</strong> (il conteggio delle competenze del conto, anche dentro uno ZIP): l'app divide gli <strong>oneri del fido, le commissioni e le spese</strong>, addebitati subito, dagli <strong>interessi passivi dell'anno</strong>, che la banca addebita il 1° marzo dell'anno dopo. Gli oneri contano nell'anno dell'addebito, gli interessi nell'anno in cui maturano (contabilità ordinaria, competenza). Puoi anche trascinare il PDF qui sopra.</p>
         <button data-action="import-scalare" class="shrink-0 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-semibold transition">📄 Carica estratto scalare</button>
       </div>
 
@@ -893,7 +893,7 @@
       <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs">
         <div class="mb-5">
           <h2 class="text-lg font-bold text-slate-900">Registra un addebito del conto</h2>
-          <p class="text-xs text-slate-500">Se non hai il PDF: metti la data in cui la banca ha addebitato l'importo sul conto. Gli interessi passivi maturati in un anno si pagano il 1° marzo dell'anno dopo e, con la contabilità semplificata (per cassa), sono un costo di quell'anno. Sono deducibili dal reddito ma non dall'IRAP; oneri del fido e spese sono costi deducibili per intero.</p>
+          <p class="text-xs text-slate-500">Se non hai il PDF: metti la data in cui la banca ha addebitato l'importo sul conto. Gli interessi passivi maturati in un anno si pagano il 1° marzo dell'anno dopo ma, con la contabilità ordinaria, sono un costo dell'anno in cui maturano: metti la data del 31 dicembre di quell'anno. Sono deducibili dal reddito ma non dall'IRAP; oneri del fido e spese sono costi deducibili per intero.</p>
         </div>
         <form id="sc-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <label class="block text-xs font-semibold text-slate-700">Data addebito

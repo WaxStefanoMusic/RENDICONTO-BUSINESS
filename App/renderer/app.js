@@ -2045,11 +2045,14 @@ function renderAll() {
   const chiusuraUsata = ['rimFin', 'ricavi', 'proventi', 'ammortamenti', 'altriCosti', 'varAumento', 'varDiminuzione'].some((c) => numV(chi[c]) != null);
   const rettRicavi = numV(chi.ricavi) != null ? cent(numV(chi.ricavi) - totRicaviImp) : 0;
   const varRim = rimFin != null && rimIni != null ? cent(rimFin - rimIni) : 0;
-  const utileBilancio = cent(risultatoConti + rettRicavi + varRim + (numV(chi.proventi) || 0) - (numV(chi.ammortamenti) || 0) - (numV(chi.altriCosti) || 0));
+  /* il 10% dell'IRAP non è un costo di bilancio: nel bilancio non c'è, nel reddito
+     sta tra le variazioni in diminuzione (RF55 codice 12) scritte dal commercialista */
+  const utileRegistrazioni = cent(risultatoConti + dedIrap);
+  const utileBilancio = cent(utileRegistrazioni + rettRicavi + varRim + (numV(chi.proventi) || 0) - (numV(chi.ammortamenti) || 0) - (numV(chi.altriCosti) || 0));
   const redditoChiusura = cent(utileBilancio + (numV(chi.varAumento) || 0) - (numV(chi.varDiminuzione) || 0));
   const risultato = redditoDich != null ? redditoDich : chiusuraUsata ? redditoChiusura : risultatoConti;
   $('chiusura-conti').innerHTML = !chiusuraUsata ? '' :
-    riga('Utile dalle registrazioni (fatture, banca, cassa):', fmtEuro(risultatoConti), 'text-slate-700') +
+    riga('Utile dalle registrazioni (fatture, banca, cassa):', fmtEuro(utileRegistrazioni), 'text-slate-700') +
     (rettRicavi ? riga(`Ricavi di competenza (${fmtEuro(numV(chi.ricavi))} in bilancio, ${fmtEuro(totRicaviImp)} fatturati):`, (rettRicavi > 0 ? '+ ' : '- ') + fmtEuro(Math.abs(rettRicavi)), rettRicavi > 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-rose-600') : '') +
     (rimFin != null && rimIni == null ? riga('Variazione del magazzino:', 'manca il magazzino al 1° gennaio', 'text-amber-700')
       : varRim ? riga(`Variazione del magazzino (da ${fmtEuro(rimIni)} a ${fmtEuro(rimFin)}):`, (varRim > 0 ? '+ ' : '- ') + fmtEuro(Math.abs(varRim)), varRim > 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-rose-600') : '') +
@@ -2058,7 +2061,7 @@ function renderAll() {
     (numV(chi.altriCosti) ? riga('Altri costi di chiusura:', '- ' + fmtEuro(numV(chi.altriCosti)), 'font-semibold text-rose-600') : '') +
     riga('Utile di bilancio (RF4):', fmtEuro(utileBilancio), 'font-bold text-slate-900', 'pt-1 border-t border-slate-200') +
     (numV(chi.varAumento) ? riga('Variazioni fiscali in aumento:', '+ ' + fmtEuro(numV(chi.varAumento)), 'font-semibold text-slate-700') : '') +
-    (numV(chi.varDiminuzione) ? riga('Variazioni fiscali in diminuzione:', '- ' + fmtEuro(numV(chi.varDiminuzione)), 'font-semibold text-slate-700') : '') +
+    (numV(chi.varDiminuzione) ? riga('Variazioni fiscali in diminuzione (compreso il 10% dell\x27IRAP):', '- ' + fmtEuro(numV(chi.varDiminuzione)), 'font-semibold text-slate-700') : '') +
     riga('Reddito d\'impresa (RF66):', fmtEuro(redditoChiusura), 'font-bold text-slate-900', 'pt-1 border-t border-slate-200') +
     (redditoDich == null ? ''
       : cent(redditoChiusura - redditoDich) === 0 ? riga('Reddito dichiarato (quadro RN):', fmtEuro(redditoDich) + ' ✓ combacia', 'font-bold text-emerald-700')
@@ -4106,8 +4109,11 @@ updateCartaPreview();
 /* Il conteggio delle competenze del conto: gli oneri del fido (CFA), le
    commissioni e le spese si addebitano con la valuta del conteggio e
    contano in quell'anno; gli interessi debitori dell'anno si addebitano il
-   1° marzo dell'anno dopo (art. 120 TUB) e, con la contabilità semplificata
-   per cassa, sono un costo dell'anno in cui si pagano. Ogni voce è un
+   1° marzo dell'anno dopo (art. 120 TUB) ma, con la contabilità ordinaria
+   (competenza, art. 109 TUIR), sono un costo dell'anno in cui maturano: la
+   voce ha la data del conteggio (31 dicembre). Durante l'anno gli interessi
+   già maturati si possono registrare come voce provvisoria (scalare.provvisorio),
+   che sparisce quando si carica il conteggio di fine anno. Ogni voce è un
    acquisto della sezione «scalare»; gli estratti caricati restano in
    appState.scalari con fido, tasso e saldo. Gli interessi passivi non si
    deducono ai fini IRAP: il calcolo dell'IRAP li riaggiunge. */
@@ -4143,7 +4149,7 @@ function disegnaScalare(voci) {
       <td class="py-3 px-4 text-center"><button data-action="del-acquisto" data-id="${item.id}" class="text-rose-500 hover:text-rose-700 text-xs font-semibold px-2 py-1 rounded-lg hover:bg-rose-50">Elimina</button></td>
     </tr>`;
   }
-  $('tbody-scalare').innerHTML = html || `<tr><td colspan="6" class="py-8 text-center text-slate-400 text-xs">Nessun addebito del conto nel ${appState.anno}. Carica il PDF dell'estratto conto scalare: gli interessi dell'anno prima compaiono qui con l'addebito del 1° marzo.</td></tr>`;
+  $('tbody-scalare').innerHTML = html || `<tr><td colspan="6" class="py-8 text-center text-slate-400 text-xs">Nessun addebito del conto nel ${appState.anno}. Carica il PDF dell'estratto conto scalare: gli interessi dell'anno compaiono qui alla data del conteggio (31 dicembre).</td></tr>`;
   $('tot-sc-importo').textContent = fmtEuro(tot);
   $('tot-sc-ded').textContent = fmtEuro(ded);
   disegnaEstrattiScalare();
@@ -4190,7 +4196,7 @@ function riquadriScalare(lista, filtrata) {
       <div class="mt-1 text-[11px] text-slate-500">${sub}</div>
     </div>`;
   const dove = filtrata ? ' · solo i risultati della ricerca' : '';
-  return cella(`Interessi pagati nel ${anno}`, fmtEuro(interessi), (anniInt.size ? `Maturati nel ${[...anniInt].sort().join(', ')}, addebitati a marzo` : 'Gli interessi si pagano il 1° marzo dell\'anno dopo') + dove, 'text-rose-600', true)
+  return cella(`Interessi maturati nel ${anno}`, fmtEuro(interessi), `Costo del ${anno} (competenza): la banca li addebita il 1° marzo ${anno + 1}` + dove, 'text-rose-600', true)
     + cella('Oneri fido e spese', fmtEuro(oneri), 'CFA, commissioni e spese: contano nell\'anno dell\'addebito' + dove)
     + cella('Costo deducibile', fmtEuro(ded), 'Gli interessi passivi non si deducono dall\'IRAP')
     + cella('Fido', ultimo && ultimo.fido != null ? fmtEuro(ultimo.fido) : '—',
@@ -4218,7 +4224,7 @@ async function apriPdfScalare(lista) {
       voci: ['oneri', 'interessi'].filter((t) => (t === 'oneri' ? d.oneri : d.interessiDaAddebitare) != null && (t === 'oneri' ? d.oneri : d.interessiDaAddebitare) > 0).map((tipo) => {
         const k = chiaveScalare(d, tipo);
         return { tipo, k, doppio: gia.has(k), incluso: !gia.has(k),
-          v: { data: tipo === 'oneri' ? d.dataOneri : d.dataInteressi, importo: (tipo === 'oneri' ? d.oneri : d.interessiDaAddebitare).toFixed(2), desc: descScalare(d, tipo) } };
+          v: { data: tipo === 'oneri' ? d.dataOneri : d.conteggio, importo: (tipo === 'oneri' ? d.oneri : d.interessiDaAddebitare).toFixed(2), desc: descScalare(d, tipo) } };
       }),
     })),
   };
@@ -4238,7 +4244,7 @@ function disegnaPdfScalare() {
           <input type="checkbox" data-scalare="${i}:${j}" data-campo="incluso" ${x.incluso ? 'checked' : ''} class="mt-0.5 w-4 h-4 accent-emerald-600" />
           <span><span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${TIPI_SCALARE[x.tipo].badge}">${esc(TIPI_SCALARE[x.tipo].nome)}</span>
             ${x.doppio ? '<span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-600">Già registrato</span>' : ''}
-            <span class="block text-[11px] text-slate-500 mt-1">${x.tipo === 'interessi' ? `Interessi maturati nel ${d.annoCompetenza}: si addebitano il 1° marzo ${d.annoCompetenza + 1} e contano come costo del ${d.annoCompetenza + 1}. Se la banca li ha addebitati in un altro giorno, cambia la data.` : `Addebitati in conto con valuta ${esc(fmtData(d.dataOneri))}: contano come costo del ${annoDi(d.dataOneri)}.`}</span></span>
+            <span class="block text-[11px] text-slate-500 mt-1">${x.tipo === 'interessi' ? `Interessi maturati nel ${d.annoCompetenza}: la banca li addebita il 1° marzo ${d.annoCompetenza + 1}, ma con la contabilità ordinaria sono un costo del ${d.annoCompetenza} (competenza).` : `Addebitati in conto con valuta ${esc(fmtData(d.dataOneri))}: contano come costo del ${annoDi(d.dataOneri)}.`}</span></span>
         </label>
         <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
           <label class="block text-[11px] font-semibold text-slate-600">Data addebito
@@ -4324,12 +4330,15 @@ async function confermaPdfScalare() {
       });
     }
   } finally { $('scalare-ok').disabled = false; }
+  // il conteggio di fine anno sostituisce gli interessi maturati registrati in via provvisoria
+  const anniInt = new Set(nuove.filter((x) => x.scalare.tipo === 'interessi').map((x) => x.scalare.anno));
+  appState.acquisti = appState.acquisti.filter((a) => !(a.scalare && a.scalare.provvisorio && anniInt.has(a.scalare.anno)));
   appState.acquisti.push(...nuove);
   appState.acquisti.sort((a, b) => a.data.localeCompare(b.data));
   saveState();
   chiudiPdfScalare();
   popolaAnni();
-  // si va nell'anno in cui si pagano gli interessi, se ci sono
+  // si va nell'anno in cui maturano gli interessi, se ci sono
   const int = nuove.find((x) => x.scalare.tipo === 'interessi');
   const verso = int ? annoDi(int.data) : nuove.length ? annoDi(nuove[nuove.length - 1].data) : 0;
   if (verso && verso !== appState.anno) cambiaAnnoRicerca(verso);

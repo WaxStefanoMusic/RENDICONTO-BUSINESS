@@ -2379,7 +2379,7 @@ function renderAll() {
   $('kpi-utile-sub').textContent = 'Da qui si calcolano le tasse (IRAP, IRPEF, INPS e acconti).' + (redditoDich != null ? ' È il reddito dichiarato.' : '');
   $('kpi-soc').textContent = fmtEuro(impSocieta);
   $('kpi-soc-pct').textContent = utileLordoSoc > 0 ? `${new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(impSocieta / utileLordoSoc * 100)}% dell'utile lordo società` : '';
-  $('kpi-soc-sub').textContent = `IRAP pagata dalla società.${inailTot > 0 ? ` L'INAIL (${fmtEuro(inailTot)}) è già tra i costi.` : ''}`;
+  $('kpi-soc-sub').textContent = 'IRAP pagata dalla società.';
   $('kpi-tasse').textContent = fmtEuro(caricoSoci);
   // quota dell'utile lordo della società che se ne va in imposte e INPS dei soci
   $('kpi-tasse-pct').textContent = utileLordoSoc > 0

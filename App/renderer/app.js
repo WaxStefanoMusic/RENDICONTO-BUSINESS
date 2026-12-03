@@ -2031,6 +2031,9 @@ function renderAll() {
      calcolato dalle registrazioni, che a volte non sono complete. */
   const dich = fiscaleAnno().soc || {};
   const redditoDich = dich.reddito === '' || dich.reddito == null ? null : +dich.reddito;
+  // con la dichiarazione vale il 10% dell'IRAP dedotto dal commercialista (rigo RF55, codice 12)
+  const dedIrapDichNum = dich.dedIrapDich === '' || dich.dedIrapDich == null ? null : cent(+dich.dedIrapDich || 0);
+  const dedIrapDich = redditoDich != null ? dedIrapDichNum || 0 : 0;
   const risultatoConti = cent(totRicaviImp - totCostiDeducibili);
   /* Scritture di chiusura (contabilità ordinaria): magazzino, ricavi di competenza,
      ammortamenti, altri costi e variazioni fiscali del commercialista. Portano
@@ -2126,7 +2129,7 @@ function renderAll() {
 
   // per l'IRAP gli interessi passivi non si deducono: si riaggiungono
   // e la deduzione del 10% dell'IRAP vale solo per IRPEF, non per l'IRAP stessa
-  const baseIrap = Math.max(0, risultato + interessiPassivi + (redditoDich == null ? dedIrap : 0));
+  const baseIrap = Math.max(0, risultato + interessiPassivi + (redditoDich == null ? dedIrap : dedIrapDich));
   const irapStimata = cent(Math.max(0, baseIrap - (+s.irapDed || 0)) * (s.irap / 100));
   // se il Modello IRAP è già presentato vale l'imposta dichiarata (rigo IR21), non la stima
   const irapDich = dich.irapDich === '' || dich.irapDich == null ? null : +dich.irapDich || 0;
@@ -2145,7 +2148,7 @@ function renderAll() {
      (prima dell'IRAP: per legge l'IRAP non si deduce, salvo il 10%). La
      deduzione del 10% dell'IRAP abbassa solo il reddito fiscale: non è una
      spesa, quindi qui non toglie soldi. */
-  const dedApplicata = redditoDich == null ? dedIrap : 0;
+  const dedApplicata = redditoDich == null ? dedIrap : dedIrapDich;
   const costiReali = cent(totCostiDeducibili - dedIrap);
   const utileLordoSoc = cent(risultato + dedApplicata);
   const impSocieta = irapSocieta;
@@ -2366,7 +2369,7 @@ function renderAll() {
         riga('Ricavi imponibili:', fmtEuro(totRicaviImp), 'font-semibold text-slate-900', 'pt-1 border-t border-slate-100') +
         riga(`Costi deducibili (${inailTot > 0 ? `con l'INAIL di ${fmtEuro(inailTot)}, ` : ''}senza IRAP):`, '- ' + fmtEuro(costiReali), 'font-semibold text-rose-600')
       : riga('Reddito dichiarato (quadro RN, INAIL già tolto):', fmtEuro(risultato), 'text-slate-700')) +
-    (dedApplicata > 0 ? riga(`10% dell'IRAP versata nel ${appState.anno} (${testoDedIrap}), dedotto:`, '- ' + fmtEuro(dedApplicata), 'font-semibold text-rose-600') : '') +
+    (dedApplicata > 0 && redditoDich == null ? riga(`10% dell'IRAP versata nel ${appState.anno} (${testoDedIrap}), dedotto:`, '- ' + fmtEuro(dedApplicata), 'font-semibold text-rose-600') : '') +
     riga(risultato < 0 ? 'Perdita lorda società/Perdita fiscale:' : 'Utile lordo società/Reddito fiscale:', fmtEuro(risultato), risultato < 0 ? 'font-bold text-rose-600' : 'font-bold text-slate-900', 'pt-1 border-t border-slate-100') +
     riga(irapDich != null ? `IRAP ${appState.anno} dichiarata (Modello IRAP):` : `IRAP ${appState.anno} (${fmtPct(s.irap)}, calcolo qui accanto):`, '- ' + fmtEuro(irapSocieta), 'font-semibold text-rose-600') +
     (dedApplicata > 0 ? riga(`10% dell'IRAP riaggiunto (si deduce dalle tasse, ma non è una spesa):`, '+ ' + fmtEuro(dedApplicata), 'font-semibold text-emerald-700') : '') +
@@ -2386,10 +2389,12 @@ function renderAll() {
   // utili in verde (dal più scuro al più chiaro), in rosso se negativi
   const colore = (id, v, verde) => { $(id).classList.toggle(verde, v >= 0); $(id).classList.toggle('text-rose-600', v < 0); };
   $('kpi-costi').textContent = fmtEuro(costiReali);
-  $('kpi-dedirap').textContent = fmtEuro(dedIrap);
-  $('kpi-dedirap-sub').textContent = dedIrap > 0
-    ? `Il 10% dell'IRAP versata nel ${appState.anno} verrà dedotto (${testoDedIrap}).` + (redditoDich != null ? ' È già compreso nel reddito dichiarato.' : '')
-    : redditoDich != null ? `Vale il reddito dichiarato, che comprende già l'eventuale deduzione.`
+  $('kpi-dedirap').textContent = fmtEuro(redditoDich != null ? dedIrapDich : dedIrap);
+  $('kpi-dedirap-sub').textContent = redditoDich != null
+    ? (dedIrapDichNum == null ? "Vale il reddito dichiarato, che comprende già l'eventuale deduzione: scrivi il rigo RF55 codice 12 nel tab Imposte Società."
+      : dedIrapDich > 0 ? `Il 10% dell'IRAP versata nel ${appState.anno} è stato dedotto (dichiarazione, rigo RF55 codice 12). È già compreso nel reddito dichiarato.`
+      : "Nella dichiarazione non c'è la deduzione (rigo RF55, codice 12).")
+    : dedIrap > 0 ? `Il 10% dell'IRAP versata nel ${appState.anno} verrà dedotto (${testoDedIrap}).`
     : irapVersataAnno > 0 ? `Nessuna deduzione: spetta solo se la società ha interessi passivi.` : `Nessuna IRAP versata nel ${appState.anno}.`;
   $('kpi-utile').textContent = fmtEuro(risultato);
   colore('kpi-utile', risultato, 'text-emerald-800');

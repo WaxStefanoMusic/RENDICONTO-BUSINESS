@@ -58,6 +58,7 @@ const IMPOSTAZIONI_BASE = () => ({
   commImp: 0,
   commSw: 100,
   irpef1: 23, irpef2: 35, irpef3: 43,
+  irpef2Dal2026: 33,           // secondo scaglione dal 2026 (legge 199/2025); prima 35%
   // addizionale regionale: aliquote sugli scaglioni IRPEF (fino a 15.000, 28.000, 50.000 e oltre);
   // addizionale comunale: aliquota unica su tutto il reddito, salvo la soglia di esenzione del comune
   addReg1: 1.23, addReg2: 1.23, addReg3: 1.23, addReg4: 1.23,
@@ -387,7 +388,7 @@ const CAMPI_IMP = [
   ['set-s1-nome', 's1Nome', 't'], ['set-s1-quota', 's1Quota', 'n'],
   ['set-s2-nome', 's2Nome', 't'], ['set-collab-nome', 'collabNome', 't'],
   ['set-comm-lordo', 'commLordo', 'n'], ['set-comm-imp', 'commImp', 'n'], ['set-comm-sw', 'commSw', 'n'],
-  ['set-irpef1', 'irpef1', 'n'], ['set-irpef2', 'irpef2', 'n'], ['set-irpef3', 'irpef3', 'n'],
+  ['set-irpef1', 'irpef1', 'n'], ['set-irpef2', 'irpef2', 'n'], ['set-irpef2-2026', 'irpef2Dal2026', 'n'], ['set-irpef3', 'irpef3', 'n'],
   ['set-add-reg1', 'addReg1', 'n'], ['set-add-reg2', 'addReg2', 'n'], ['set-add-reg3', 'addReg3', 'n'], ['set-add-reg4', 'addReg4', 'n'],
   ['set-add-com', 'addCom', 'n'], ['set-add-com-esenz', 'addComEsenz', 'n'],
   ['set-irap', 'irap', 'n'], ['set-irap-ded', 'irapDed', 'n'],
@@ -568,7 +569,7 @@ function termineAutofattura(item) {
 /* IRPEF lorda a scaglioni sull'imponibile (reddito meno contributi INPS) */
 function irpefLorda(imponibile) {
   if (imponibile <= 0) return 0;
-  const a1 = imp().irpef1 / 100, a2 = imp().irpef2 / 100, a3 = imp().irpef3 / 100;
+  const a1 = imp().irpef1 / 100, a2 = (appState.anno >= 2026 ? imp().irpef2Dal2026 : imp().irpef2) / 100, a3 = imp().irpef3 / 100;
   let irpef;
   if (imponibile <= 28000) irpef = imponibile * a1;
   else if (imponibile <= 50000) irpef = 28000 * a1 + (imponibile - 28000) * a2;
@@ -1760,6 +1761,7 @@ function renderTesti() {
 let profonditaCalcolo = 0;
 const ivaQ4Anno = {};   // IVA dovuta per il 4° trimestre di ogni anno (base dell'acconto di dicembre)
 const versamentiAnno = {};
+const rinviatiAnno = {};      // anno -> ricavi fatturati che il bilancio di quell'anno rinvia al successivo
 const annoConDati = (a) => Object.keys(appState.fiscale[a] || {}).length > 0 ||
   appState.entrate.some((x) => annoDi(x.data) === a) || appState.acquisti.some((x) => annoDi(x.data) === a);
 
@@ -2034,7 +2036,12 @@ function renderAll() {
   // con la dichiarazione vale il 10% dell'IRAP dedotto dal commercialista (rigo RF55, codice 12)
   const dedIrapDichNum = dich.dedIrapDich === '' || dich.dedIrapDich == null ? null : cent(+dich.dedIrapDich || 0);
   const dedIrapDich = redditoDich != null ? dedIrapDichNum || 0 : 0;
-  const risultatoConti = cent(totRicaviImp - totCostiDeducibili);
+  /* Ricavi rinviati dall'anno prima: fatture già emesse (IVA già versata) per merce
+     consegnata quest'anno. Il commercialista li ha tolti dai ricavi di bilancio
+     dell'anno prima, quindi sono ricavi di quest'anno (art. 109 TUIR). */
+  const ricaviRinviati = (precedente && rinviatiAnno[anno - 1]) || 0;
+  const ricaviAnno = cent(totRicaviImp + ricaviRinviati);
+  const risultatoConti = cent(ricaviAnno - totCostiDeducibili);
   /* Scritture di chiusura (contabilità ordinaria): magazzino, ricavi di competenza,
      ammortamenti, altri costi e variazioni fiscali del commercialista. Portano
      l'utile delle registrazioni all'utile di bilancio (RF4) e al reddito (RF66). */
@@ -2043,7 +2050,8 @@ function renderAll() {
   const rimIni = numV(chi.rimIni) ?? numV(fiscaleAnno(anno - 1).chiusura?.rimFin);
   const rimFin = numV(chi.rimFin);
   const chiusuraUsata = ['rimFin', 'ricavi', 'proventi', 'ammortamenti', 'altriCosti', 'varAumento', 'varDiminuzione'].some((c) => numV(chi[c]) != null);
-  const rettRicavi = numV(chi.ricavi) != null ? cent(numV(chi.ricavi) - totRicaviImp) : 0;
+  const rettRicavi = numV(chi.ricavi) != null ? cent(numV(chi.ricavi) - ricaviAnno) : 0;
+  rinviatiAnno[anno] = Math.max(0, -rettRicavi);   // quelli che questo bilancio passa all'anno dopo
   const varRim = rimFin != null && rimIni != null ? cent(rimFin - rimIni) : 0;
   /* il 10% dell'IRAP non è un costo di bilancio: nel bilancio non c'è, nel reddito
      sta tra le variazioni in diminuzione (RF55 codice 12) scritte dal commercialista */
@@ -2053,7 +2061,7 @@ function renderAll() {
   const risultato = redditoDich != null ? redditoDich : chiusuraUsata ? redditoChiusura : risultatoConti;
   $('chiusura-conti').innerHTML = !chiusuraUsata ? '' :
     riga('Utile dalle registrazioni (fatture, banca, cassa):', fmtEuro(utileRegistrazioni), 'text-slate-700') +
-    (rettRicavi ? riga(`Ricavi di competenza (${fmtEuro(numV(chi.ricavi))} in bilancio, ${fmtEuro(totRicaviImp)} fatturati):`, (rettRicavi > 0 ? '+ ' : '- ') + fmtEuro(Math.abs(rettRicavi)), rettRicavi > 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-rose-600') : '') +
+    (rettRicavi ? riga(`Ricavi di competenza (${fmtEuro(numV(chi.ricavi))} in bilancio, ${fmtEuro(totRicaviImp)} fatturati${ricaviRinviati > 0 ? ` + ${fmtEuro(ricaviRinviati)} rinviati dal ${anno - 1}` : ''}):`, (rettRicavi > 0 ? '+ ' : '- ') + fmtEuro(Math.abs(rettRicavi)), rettRicavi > 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-rose-600') : '') +
     (rimFin != null && rimIni == null ? riga('Variazione del magazzino:', 'manca il magazzino al 1° gennaio', 'text-amber-700')
       : varRim ? riga(`Variazione del magazzino (da ${fmtEuro(rimIni)} a ${fmtEuro(rimFin)}):`, (varRim > 0 ? '+ ' : '- ') + fmtEuro(Math.abs(varRim)), varRim > 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-rose-600') : '') +
     (numV(chi.proventi) ? riga('Contributi e altri proventi:', '+ ' + fmtEuro(numV(chi.proventi)), 'font-semibold text-emerald-700') : '') +
@@ -2369,7 +2377,8 @@ function renderAll() {
     (redditoDich == null
       ? riga(`Ricavi lordi ${appState.anno} (IVA inclusa):`, fmtEuro(totRicaviLordi), 'text-slate-700') +
         riga(`IVA a debito ${appState.anno}:`, '- ' + fmtEuro(totIvaVendite), 'font-semibold text-rose-600') +
-        riga('Ricavi imponibili:', fmtEuro(totRicaviImp), 'font-semibold text-slate-900', 'pt-1 border-t border-slate-100') +
+        (ricaviRinviati > 0 ? riga(`Ricavi rinviati dal ${anno - 1} (fatturati allora, merce consegnata nel ${anno}):`, '+ ' + fmtEuro(ricaviRinviati), 'font-semibold text-emerald-700') : '') +
+        riga('Ricavi imponibili:', fmtEuro(ricaviAnno), 'font-semibold text-slate-900', 'pt-1 border-t border-slate-100') +
         riga(`Costi deducibili (${inailTot > 0 ? `con l'INAIL di ${fmtEuro(inailTot)}, ` : ''}senza IRAP):`, '- ' + fmtEuro(costiReali), 'font-semibold text-rose-600')
       : riga('Reddito dichiarato (quadro RN, INAIL già tolto):', fmtEuro(risultato), 'text-slate-700')) +
     (dedApplicata > 0 && redditoDich == null ? riga(`10% dell'IRAP versata nel ${appState.anno} (${testoDedIrap}), dedotto:`, '- ' + fmtEuro(dedApplicata), 'font-semibold text-rose-600') : '') +
@@ -2386,8 +2395,9 @@ function renderAll() {
   // 6. Cruscotto
   $('kpi-ricavi').textContent = fmtEuro(totRicaviLordi);
   $('kpi-iva').textContent = fmtEuro(totIvaVendite);
-  $('kpi-imp').textContent = fmtEuro(totRicaviImp);
-  $('kpi-imp-sub').textContent = 'Ricavi lordi - IVA a debito.' + (totScontiTotale > 0
+  $('kpi-imp').textContent = fmtEuro(ricaviAnno);
+  $('kpi-imp-sub').textContent = (ricaviRinviati > 0
+    ? `Ricavi lordi - IVA a debito + ${fmtEuro(ricaviRinviati)} rinviati dal ${anno - 1} (fatturati allora, merce consegnata nel ${anno}).` : 'Ricavi lordi - IVA a debito.') + (totScontiTotale > 0
     ? ` Comprende ${fmtEuro(totScontiTotale)} di sconti fatti sul totale delle fatture: l'IVA resta quella scritta in fattura.` : '');
   // utili in verde (dal più scuro al più chiaro), in rosso se negativi
   const colore = (id, v, verde) => { $(id).classList.toggle(verde, v >= 0); $(id).classList.toggle('text-rose-600', v < 0); };
@@ -2421,7 +2431,7 @@ function renderAll() {
   $('bars').innerHTML =
     barra('Ricavi lordi (IVA inclusa)', totRicaviLordi, totRicaviLordi > 0 ? 100 : 0, 'bg-slate-800', 'text-slate-900') +
     barra(`IVA a debito ${appState.anno} (va allo Stato)`, totIvaVendite, Math.abs(totIvaVendite) / maxVal * 100, 'bg-rose-300', 'text-rose-600') +
-    barra('Ricavi imponibili (senza IVA)', totRicaviImp, Math.abs(totRicaviImp) / maxVal * 100, 'bg-sky-600', 'text-sky-700') +
+    barra(ricaviRinviati > 0 ? `Ricavi imponibili (senza IVA, con i rinviati dal ${anno - 1})` : 'Ricavi imponibili (senza IVA)', ricaviAnno, Math.abs(ricaviAnno) / maxVal * 100, 'bg-sky-600', 'text-sky-700') +
     barra('Costi deducibili (INAIL compreso, IRAP a parte)', costiReali, costiReali / maxVal * 100, 'bg-amber-500', 'text-amber-700') +
     (dedApplicata > 0 ? barra(`10% dell'IRAP versata nel ${appState.anno} (dedotto)`, dedApplicata, dedApplicata / maxVal * 100, 'bg-slate-400', 'text-slate-700') : '') +
     (risultato < 0

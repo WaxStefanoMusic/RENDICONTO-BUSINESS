@@ -279,7 +279,8 @@
         <button data-tab="iva" class="tab-btn">14. Liquidazione IVA (LIPE)</button>
         <button data-tab="societa" class="tab-btn">15. Imposte Società (IRAP)</button>
         <button data-tab="imposte" class="tab-btn">16. Imposte Soci &amp; INPS</button>
-        <button data-tab="guida" class="tab-btn">17. Guida &amp; Adempimenti</button>
+        <button data-tab="prelievi" class="tab-btn">17. Giroconti/Prelievi Soci</button>
+        <button data-tab="guida" class="tab-btn">18. Guida &amp; Adempimenti</button>
       </nav>
     </aside>
 
@@ -1362,6 +1363,17 @@
           <li>• <strong>30 novembre:</strong> 2° acconto IRPEF e INPS oltre il minimale (50%). Se l'acconto IRPEF non supera 257,52 € si versa tutto a novembre.</li>
         </ul>
       </div>
+    </section>
+
+    <!-- TAB: GIROCONTI E PRELIEVI DEI SOCI -->
+    <section id="tab-prelievi" class="tab-content hidden space-y-6">
+      <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+        <h2 class="text-lg font-bold text-slate-900">Giroconti e prelievi dei soci nel <span data-anno></span></h2>
+        <p class="text-xs text-slate-500 mt-1">Soldi passati dal conto della società ai soci, e soldi che i soci hanno versato alla società. L'app li riconosce dai movimenti del tab «Estratto Conto Bancario». Non sono costi e non cambiano le tasse.</p>
+      </div>
+      <div id="prelievi-riquadri" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4"></div>
+      <div id="prelievi-elenchi" class="space-y-6"></div>
+      <div id="prelievi-regole" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs"></div>
     </section>
 
     <!-- TAB 9: GUIDA -->

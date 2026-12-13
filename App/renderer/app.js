@@ -2530,6 +2530,7 @@ function renderAll() {
   });
   disegnaAvvisiPolizze();
   disegnaBanca();
+  disegnaPrelieviSoci();
   ordinaPerData();
   applicaRicerche();
 }
@@ -4622,6 +4623,78 @@ function categoriaBanca(m) {
   return 'altro';
 }
 const movBanca = () => appState.banca.movimenti;
+
+/* ---------------------------------------------------------------------------
+   Giroconti e prelievi dei soci: letti dai movimenti del conto.
+   - prelevamenti: «PRELEVAMENTO ALLO SPORTELLO» e disposizioni con causale
+     «PRELIEVO (DEL) TITOLARE»;
+   - disposizioni e giroconti: bonifici a favore di un socio (anche senza la
+     parola «giroconto»); le ricariche della carta aziendale restano fuori;
+   - versamenti: bonifici in entrata ordinati da un socio o «versamento socio».
+   La commissione della banca non è un prelievo: si toglie dall'importo. */
+function vociPrelieviSoci(anno) {
+  const out = [];
+  for (const m of movBanca()) {
+    if (annoDi(m.data) !== anno) continue;
+    const t = String(m.descrizione || '').toUpperCase();
+    if (m.c > 0) {
+      // il socio deve essere chi ordina il bonifico: il suo nome compare anche nella ragione sociale di chi lo riceve
+      const ord = /(?:\bORD:|O\/C:)\s*(.{0,60})/.exec(t);
+      if (/VERSAMENTO SOCI/.test(t) || (ord && nomiSoci().some((n) => ord[1].startsWith(n)))) out.push({ m, tipo: 'versamento', comm: 0, netto: m.c, presunta: false });
+      continue;
+    }
+    if (categoriaBanca(m) !== 'soci') continue;
+    const sportello = /PRELEVAMENTO/.test(t);
+    const scritta = /APPLICAZIONE DI\s+([\d.]+,\d{2})\s+EURO DI COMMISSIONE/.exec(t);
+    let comm = scritta ? Math.round(parseFloat(scritta[1].replace(/\./g, '').replace(',', '.')) * 100) : 0, presunta = false;
+    // allo sportello la commissione è di 5 €: un importo che finisce per 5 su una cifra tonda la contiene
+    if (!scritta && sportello && -m.c % 5000 === 500) { comm = 500; presunta = true; }
+    out.push({ m, tipo: sportello || /PRELIEV/.test(t) ? 'prelievo' : 'giroconto', comm, netto: -m.c - comm, presunta });
+  }
+  return out.sort((a, b) => b.m.data.localeCompare(a.m.data));
+}
+
+function disegnaPrelieviSoci() {
+  const anno = appState.anno, voci = vociPrelieviSoci(anno);
+  const di = (tipo) => voci.filter((v) => v.tipo === tipo), somma = (l) => l.reduce((t, v) => t + v.netto, 0);
+  const pre = di('prelievo'), giro = di('giroconto'), ver = di('versamento');
+  const tPre = somma(pre), tGiro = somma(giro), tVer = somma(ver), comm = voci.reduce((t, v) => t + v.comm, 0);
+  const carta = (titolo, valore, sotto, colore) => `<div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+    <p class="text-[11px] font-bold uppercase text-slate-500">${titolo}</p>
+    <p class="text-2xl font-extrabold mt-1 ${colore}">${valore}</p>
+    <p class="text-xs text-slate-500 mt-1">${sotto}</p></div>`;
+  const quanti = (l) => l.length === 1 ? '1 movimento' : `${l.length} movimenti`;
+  $('prelievi-riquadri').innerHTML =
+    carta('Prelevamenti allo sportello', eu(tPre), quanti(pre), 'text-slate-900') +
+    carta('Disposizioni e giroconti', eu(tGiro), quanti(giro), 'text-slate-900') +
+    carta('Versamenti dei soci alla ditta', (tVer ? '− ' : '') + eu(tVer), quanti(ver), 'text-emerald-700') +
+    carta(`Netto preso dai soci nel ${anno}`, eu(tPre + tGiro - tVer), 'Prelevamenti + giroconti − versamenti', 'text-indigo-700');
+  const tabella = (titolo, sotto, lista, totale, segno) => `<div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+    <div class="p-5 border-b border-slate-200"><h3 class="text-base font-bold text-slate-900">${titolo}</h3><p class="text-xs text-slate-500">${sotto}</p></div>
+    <div class="overflow-x-auto"><table class="w-full text-left border-collapse">
+      <thead><tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+        <th class="py-3 px-4">Data</th><th class="py-3 px-4">Causale della banca</th><th class="py-3 px-4 text-right">Sul conto</th><th class="py-3 px-4 text-right">Commissione</th><th class="py-3 px-4 text-right">Importo</th></tr></thead>
+      <tbody class="divide-y divide-slate-100 text-xs sm:text-sm">${lista.map((v) => `<tr class="align-top hover:bg-slate-50/80">
+        <td class="py-2.5 px-4 whitespace-nowrap text-slate-600">${fmtData(v.m.data)}</td>
+        <td class="py-2.5 px-4 min-w-[280px] text-xs leading-snug text-slate-900">${esc(v.m.descrizione)}</td>
+        <td class="py-2.5 px-4 text-right whitespace-nowrap text-slate-600">${eu(Math.abs(v.m.c))}</td>
+        <td class="py-2.5 px-4 text-right whitespace-nowrap text-slate-600">${v.comm ? eu(v.comm) + (v.presunta ? '<span class="block text-[10px] text-amber-700">presunta</span>' : '') : ''}</td>
+        <td class="py-2.5 px-4 text-right whitespace-nowrap font-semibold text-slate-900">${segno}${eu(v.netto)}</td></tr>`).join('') ||
+        `<tr><td colspan="5" class="py-8 text-center text-slate-400 text-xs">Nessun movimento di questo tipo nel ${anno}.</td></tr>`}</tbody>
+      <tfoot><tr class="bg-slate-50 border-t border-slate-200 text-sm font-bold text-slate-900"><td class="py-3 px-4" colspan="4">Totale</td><td class="py-3 px-4 text-right whitespace-nowrap">${segno}${eu(totale)}</td></tr></tfoot>
+    </table></div></div>`;
+  $('prelievi-elenchi').innerHTML =
+    tabella('Prelevamenti allo sportello', 'Contanti ritirati in banca e disposizioni con causale «prelievo».', pre, tPre, '') +
+    tabella('Disposizioni e giroconti', 'Bonifici dal conto della società a un socio.', giro, tGiro, '') +
+    tabella('Versamenti dei soci alla ditta', 'Bonifici di un socio verso il conto della società: si tolgono dal totale.', ver, tVer, ver.length ? '− ' : '');
+  const ultimo = movBanca().map((m) => m.data).sort().pop();
+  $('prelievi-regole').innerHTML = `<h3 class="text-base font-bold text-slate-900">Come sono contati</h3>
+    <ul class="mt-2 space-y-1 text-xs text-slate-600 list-disc pl-5">
+      <li>Commissioni della banca: non sono soldi presi dal socio, quindi sono tolte dall'importo${comm ? ` (${eu(comm)} nel ${anno})` : ''}. «Presunta» vuol dire che la causale non la riporta, ma l'importo sul conto supera di 5 € una cifra tonda.</li>
+      <li>Ricariche della carta aziendale: non sono contate, anche se la carta è intestata a un socio.</li>
+      <li>Movimenti letti fino al ${ultimo ? fmtData(ultimo) : '(nessun estratto caricato)'}: per aggiornarli carica i nuovi estratti nel tab «Estratto Conto Bancario».</li>
+    </ul>`;
+}
 const ritenuteBanca = (anno) => cent(-movBanca().filter((m) => annoDi(m.data) === anno && categoriaBanca(m) === 'ritenute').reduce((t, m) => t + m.c, 0) / 100);
 const statoBancaPdf = () => ({ documenti: appState.banca.documenti.map((d) => ({ ...d })), movimenti: movBanca().map((m) => ({ ...m, fonti: [...m.fonti], importo: m.c })) });
 

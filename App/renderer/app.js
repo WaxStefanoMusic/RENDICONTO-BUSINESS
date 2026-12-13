@@ -640,7 +640,7 @@ function calcolaAddizionali(imponibile) {
 const INPS_ANNI = {
   2024: { fisso: 4515.43, min: 18415, fascia: 55008 },
   2025: { fisso: 4549.70, min: 18555, fascia: 55448 },
-  2026: { fisso: 4611.60, min: 18808 },
+  2026: { fisso: 4611.60, min: 18808, fascia: 56224 },   // circolare INPS n. 14 del 9/2/2026
 };
 function inpsAnno(anno = appState.anno) {
   const s = imp(), t = INPS_ANNI[anno];
@@ -1768,7 +1768,7 @@ function renderTesti() {
   const box = $('box-risparmio');
   if (+s.commLordo > 0) {
     box.classList.remove('hidden'); box.classList.add('flex');
-    $('txt-risparmio').innerHTML = `Rispetto ai <strong>${fmtEuro(s.commLordo)} lordi</strong> (${fmtEuro(s.commImp)} imponibili) pagati finora, gestendo la contabilità in autonomia risparmi circa <strong>${fmtEuro(risparmio)} netti/anno</strong> (al netto di ~${fmtEuro(s.commSw)} di software per le fatture elettroniche).`;
+    $('txt-risparmio').innerHTML = `Rispetto ai <strong>${fmtEuro(s.commLordo)} lordi</strong> (${fmtEuro(s.commImp)} imponibili) che costa il commercialista in un anno, gestendo la contabilità in autonomia risparmi circa <strong>${fmtEuro(risparmio)} netti/anno</strong> (al netto di ~${fmtEuro(s.commSw)} di software per le fatture elettroniche).`;
   } else { box.classList.add('hidden'); box.classList.remove('flex'); }
 
   $('txt-guida-strategia').innerHTML = `Usa questa app tutto l'anno per tenere sotto controllo IVA trimestrale, spese deducibili e tasse previste. A fine anno puoi compilare da solo i modelli gratuiti dell'Agenzia delle Entrate oppure portare il riepilogo già ordinato a un CAF o a un commercialista online chiedendo solo l'invio telematico (in media <strong>600 € – 900 €</strong>${+s.commLordo > 0 ? ` invece di ${fmtEuro(s.commLordo)}` : ''}).`;
@@ -2353,7 +2353,7 @@ function renderAll() {
       (redditoDich != null ? riga('Il reddito dichiarato (quadro RN) lo comprende già.', '', 'text-slate-500') : '') +
       (() => { const r = cent(inailTot / 4), u = cent(inailTot - 3 * r);
         return '<p class="pt-2 text-xs font-bold uppercase text-slate-500">Se pagato in 4 rate <span class="normal-case font-normal">(dalla 2ª si aggiungono piccoli interessi)</span></p>' +
-          ['16 febbraio', '16 maggio', '20 agosto', '16 novembre'].map((d, i) => riga(`${d} ${appState.anno}:`, fmtEuro(i < 3 ? r : u), 'text-slate-700')).join(''); })()
+          [[2, 16], [5, 16], [8, 20], [11, 16]].map(([m, g], i) => riga(`${scadenza(appState.anno, m, g)}:`, fmtEuro(i < 3 ? r : u), 'text-slate-700')).join(''); })()
     : `<p class="text-slate-500">Nessun premio INAIL inserito per il ${appState.anno}.</p>`;
 
   $('dettaglio-societa').innerHTML =
@@ -3641,7 +3641,7 @@ function disegnaVersamentiDash(v, annoDopo, s, iva, extra) {
         ${rp(`Carico fiscale + INPS soci del ${anno} (in alto)`, extra.carico, '', 'font-bold')}
         ${extra.irap > 0.005 ? rp(`IRAP ${anno} della società (dalle imposte della società, in alto)`, extra.irap, '+ ') : ''}
         ${rit > 0.005 ? rp("Ritenute d'acconto subite dalla società", rit, '− ') : ''}
-        ${accPrima > 0.005 ? rp(`Acconti ${anno} già versati a giugno e novembre ${anno} (soci e IRAP)`, accPrima, '− ') : ''}
+        ${accPrima > 0.005 ? rp(`Acconti ${anno} già versati o compensati con i crediti nel ${anno} (soci e IRAP)`, accPrima, '− ') : ''}
         ${accDopo > 0.005 ? rp(`Acconti ${annoDopo}: anticipo sulle tasse dell'anno dopo (soci e IRAP)`, accDopo, '+ ') : ''}
         ${credPrima > 0.005 ? rp(`Crediti avanzati dal ${anno - 1}, usati nell'F24`, credPrima, '− ') : ''}
         ${credResta > 0.005 ? rp('Crediti che restano da usare (non scalati qui)', credResta, '+ ') : ''}

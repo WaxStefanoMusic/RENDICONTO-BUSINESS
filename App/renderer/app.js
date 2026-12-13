@@ -2210,7 +2210,7 @@ function renderAll() {
     versamenti[k] = { saldo: cent(giugno - acc1), acc1, acc2, riporto, stimati: !!stimati, rit, accVersati: cent(accIrpef + accInps + accCom), inpsSaldo: sInps,
       dett: { irpef: baseAcc, inps: inpsAcc, com: cent(add.comunale * 0.3) }, ...compensa(giugno, acc2, crediti, k) };
     return `<div class="mt-2 pt-3 border-t-2 border-dashed border-slate-200 space-y-2.5">` +
-      titoloInps(`Versamenti F24 per il ${appState.anno}`) +
+      titoloInps(`Versamenti F24 calcolati sul ${appState.anno}: si pagano nel ${annoDopo}`) +
       (rit > 0 ? riga('Ritenute d\'acconto attribuite:', '- ' + fmtEuro(rit), 'text-emerald-700') : '') +
       (stimati ? riga(`Acconti del ${appState.anno} (dovuti in base al ${appState.anno - 1}):`, fmtEuro(accIrpef + accInps + accCom), 'text-slate-500')
         : accIrpef + accInps + accCom > 0
@@ -2268,17 +2268,19 @@ function renderAll() {
     riga('Totale INPS collaboratore:', '- ' + fmtEuro(inpsCollab), 'font-bold text-rose-700', 'pt-1 border-t border-slate-100');
   const righeNetto = (quota, q, irap, ded, lq, tot, netto, inailSocio, extra = '') =>
     `<div class="mt-2 pt-3 border-t-2 border-dashed border-slate-200 space-y-2.5">` +
-    titoloInps('Dal reddito fiscale al netto in tasca') +
+    titoloInps('Quanti soldi restano al socio') +
+    `<p class="text-[11px] text-slate-500">Le imposte e l'INPS qui sopra sono calcolati sulla quota del reddito fiscale, prima dell'IRAP. Qui l'IRAP si toglie solo per contare i soldi che restano.</p>` +
     (risultato >= 0
       ? riga(`Quota del reddito fiscale SNC (${fmtPct(quota)}):`, fmtEuro(q), 'text-slate-700') +
         riga(`Quota IRAP della società (${fmtPct(quota)}):`, '- ' + fmtEuro(irap), 'font-semibold text-rose-600') +
         (ded > 0 ? riga('Deduzione 10% IRAP riaggiunta (non è una spesa):', '+ ' + fmtEuro(ded), 'font-semibold text-slate-700') : '')
       : '') +
-    riga(`Quota dell'utile dopo l'IRAP (${fmtPct(quota)}):`, fmtEuro(lq), 'font-bold text-slate-900', 'pt-1 border-t border-slate-100') +
-    riga('Totale imposte + INPS (sopra):', '- ' + fmtEuro(tot), 'font-semibold text-rose-600') +
+    riga(`Soldi che restano dopo l'IRAP (${fmtPct(quota)}):`, fmtEuro(lq), 'font-bold text-slate-900', 'pt-1 border-t border-slate-100') +
+    riga(`Totale imposte + INPS sul reddito ${anno} (sopra):`, '- ' + fmtEuro(tot), 'font-semibold text-rose-600') +
     extra +
-    `<div class="flex justify-between gap-3 text-sm"><span class="font-bold text-slate-900">Netto in tasca nell'anno:</span><span class="font-extrabold ${netto < 0 ? 'text-rose-600' : 'text-emerald-700'} whitespace-nowrap">${fmtEuro(netto)}</span></div>` +
+    `<div class="flex justify-between gap-3 text-sm"><span class="font-bold text-slate-900">Netto sul reddito del ${anno}:</span><span class="font-extrabold ${netto < 0 ? 'text-rose-600' : 'text-emerald-700'} whitespace-nowrap">${fmtEuro(netto)}</span></div>` +
     `<div class="flex justify-between gap-3 text-sm"><span class="font-semibold text-slate-700">Netto al mese (÷ 12):</span><span class="font-bold ${netto < 0 ? 'text-rose-600' : 'text-emerald-700'} whitespace-nowrap">${fmtEuro(netto / 12)}</span></div>` +
+    `<p class="text-[11px] text-slate-500">È il guadagno del ${anno} tolte le tasse calcolate sul ${anno}, anche se in buona parte si pagano nel ${annoDopo}. Quanto esce dal conto in ogni anno è nel Cruscotto, «Per anno di pagamento».</p>` +
     `</div>`;
 
   // quali contributi INPS riducono l'imponibile IRPEF, e da dove viene la cifra
@@ -2356,7 +2358,7 @@ function renderAll() {
       versamenti.soc = { saldo: Math.max(0, saldo), acc1: irapAcc1, acc2: irapAcc2, riporto, stimati: !!stimato, rit: 0, accVersati: acc,
         ...compensa(cent(Math.max(0, saldo) + irapAcc1), irapAcc2, crediti, 'soc') };
       return `<div class="mt-2 pt-3 border-t-2 border-dashed border-slate-200 space-y-2.5">` +
-        titoloInps(`IRAP: versamenti F24 per il ${appState.anno}`) +
+        titoloInps(`IRAP: versamenti F24 calcolati sul ${appState.anno}, si pagano nel ${annoDopo}`) +
         (stimato ? riga(`Acconti IRAP del ${appState.anno} (dovuti in base al ${appState.anno - 1}):`, fmtEuro(acc), 'text-slate-500')
           : acc > 0 ? riga(`Acconti IRAP versati nel ${appState.anno}:`, fmtEuro(acc), 'text-slate-500')
           : riga(`Acconti IRAP versati nel ${appState.anno}:`, valIrap === '' || valIrap == null ? 'non inseriti' : 'nessuno', 'text-amber-700')) +
@@ -2386,10 +2388,10 @@ function renderAll() {
     riga(irapDich != null ? `IRAP ${appState.anno} dichiarata (Modello IRAP):` : `IRAP ${appState.anno} (${fmtPct(s.irap)}, calcolo qui accanto):`, '- ' + fmtEuro(irapSocieta), 'font-semibold text-rose-600') +
     (dedApplicata > 0 ? riga(`10% dell'IRAP riaggiunto (si deduce dalle tasse, ma non è una spesa):`, '+ ' + fmtEuro(dedApplicata), 'font-semibold text-emerald-700') : '') +
     `<div class="mt-2 pt-3 border-t-2 border-dashed border-slate-200 space-y-2.5">` +
-    titoloInps(`Utile dopo l'IRAP (${fmtEuro(utileNettoSoc)}), diviso tra i soci`) +
+    titoloInps(`Soldi che restano dopo l'IRAP (${fmtEuro(utileNettoSoc)}), per quota`) +
     riga(`${esc(s.s1Nome)} (${fmtPct(quotaS1())}):`, fmtEuro(l1), 'font-semibold text-slate-900') +
     riga(`${esc(s.s2Nome)} (${fmtPct(quotaS2())}):`, fmtEuro(l2), 'font-semibold text-slate-900') +
-    `<p class="text-[11px] text-slate-500 pt-1">Su queste quote i soci pagano IRPEF, addizionali e INPS (tab Imposte Soci &amp; INPS). Per legge però si calcolano sul reddito fiscale della SNC (${fmtEuro(risultato)}), cioè prima dell'IRAP: l'IRAP non si deduce, salvo il 10%.</p>` +
+    `<p class="text-[11px] text-slate-500 pt-1">Queste quote dicono solo quanti soldi restano ai soci dopo l'IRAP. IRPEF, addizionali e INPS dei soci non si calcolano su queste quote: si calcolano sul reddito fiscale della SNC (${fmtEuro(risultato)}), cioè prima dell'IRAP, perché l'IRAP non si deduce (salvo il 10%). Il calcolo è nel tab Imposte Soci &amp; INPS.</p>` +
     `</div>`;
 
   // 6. Cruscotto
@@ -2441,28 +2443,30 @@ function renderAll() {
     barra(`Carico fiscale + INPS soci del ${appState.anno}`, caricoSoci, caricoSoci / maxVal * 100, 'bg-rose-600', 'text-rose-600') +
     barra(`Utile netto soci (dopo IRPEF, addizionali e INPS del ${appState.anno})`, utileNettoSoci, Math.abs(utileNettoSoci) / maxVal * 100, utileNettoSoci < 0 ? 'bg-rose-500' : 'bg-emerald-300', utileNettoSoci < 0 ? 'text-rose-600' : 'text-emerald-500');
 
-  const scheda = (nome, quota, utile, irpef, inps, netto, collab = 0, altro = '') => `
+  const scheda = (nome, quota, q, utile, irpef, inps, netto, collab = 0, altro = '') => `
     <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
       <div class="flex justify-between items-center gap-2">
         <span class="text-xs font-bold text-slate-800">${esc(nome)} (${fmtPct(quota)})</span>
-        <span class="text-xs font-bold text-emerald-600 whitespace-nowrap">${fmtEuro(utile)} dopo l'IRAP</span>
+        <span class="text-xs font-bold text-slate-900 whitespace-nowrap">${risultato >= 0 ? `${fmtEuro(q)} di reddito fiscale` : `${fmtEuro(utile)} di perdita`}</span>
       </div>
+      ${risultato >= 0 ? `<p class="text-[11px] text-slate-500">IRPEF, addizionali e INPS si calcolano su questa quota, prima dell'IRAP.</p>` : ''}
       <div class="mt-2 flex justify-between text-xs text-slate-600"><span>IRPEF + addizionali:</span><span class="font-semibold text-slate-900">${fmtEuro(irpef)}</span></div>
       <div class="flex justify-between text-xs text-slate-600"><span>INPS ${esc(nome)}:</span><span class="font-semibold text-slate-900">${fmtEuro(inps)}</span></div>
       ${collab ? `<div class="flex justify-between text-xs text-slate-600"><span>INPS collaboratore familiare:</span><span class="font-semibold text-slate-900">${fmtEuro(collab)}</span></div>` : ''}
       ${altro}
-      <div class="mt-1 pt-1.5 border-t border-slate-200 flex justify-between text-xs"><span class="font-semibold text-slate-700">Netto in tasca:</span><span class="font-bold ${netto < 0 ? 'text-rose-600' : 'text-emerald-700'} whitespace-nowrap">${fmtEuro(netto)} · ${fmtEuro(netto / 12)}/mese</span></div>
+      ${risultato >= 0 && cent(q - utile) ? `<div class="flex justify-between text-xs text-slate-600"><span>Quota IRAP della società${dedApplicata > 0 ? ' (tolto il 10% riaggiunto)' : ''}:</span><span class="font-semibold text-slate-900">${fmtEuro(cent(q - utile))}</span></div>` : ''}
+      <div class="mt-1 pt-1.5 border-t border-slate-200 flex justify-between text-xs"><span class="font-semibold text-slate-700">Netto sul reddito ${appState.anno}:</span><span class="font-bold ${netto < 0 ? 'text-rose-600' : 'text-emerald-700'} whitespace-nowrap">${fmtEuro(netto)} · ${fmtEuro(netto / 12)}/mese</span></div>
     </div>`;
   const rs = (lbl, val, cls = 'text-slate-900') => `<div class="flex justify-between gap-3 text-xs text-slate-600"><span>${lbl}</span><span class="font-semibold ${cls} whitespace-nowrap">${fmtEuro(val)}</span></div>`;
   $('dash-societa').innerHTML = `<div class="p-3.5 rounded-xl bg-rose-50/60 border border-rose-100 space-y-1">
-      ${rs('Utile lordo società:', utileLordoSoc, 'text-slate-900')}
+      ${rs(risultato < 0 ? 'Perdita lorda società/Perdita fiscale:' : 'Utile lordo società/Reddito fiscale:', risultato, 'text-slate-900')}
       ${rs(`IRAP ${appState.anno} (${fmtPct(s.irap)}):`, irapSocieta)}
       <div class="flex justify-between gap-3 text-xs"><span class="font-semibold text-slate-700">Imposta della società (IRAP):</span><span class="font-bold text-rose-600 whitespace-nowrap">${fmtEuro(impSocieta)}</span></div>
     </div>`;
   $('dash-soci').innerHTML =
-    scheda(s.s1Nome, quotaS1(), l1, irpefS1 + addS1, inpsS1.totale, nettoS1, inpsCollab,
+    scheda(s.s1Nome, quotaS1(), q1, l1, irpefS1 + addS1, inpsS1.totale, nettoS1, inpsCollab,
       inpsS2PagatoDaS1 > 0 ? `<div class="flex justify-between text-xs text-slate-600"><span>INPS fisso di ${esc(s.s2Nome)}:</span><span class="font-semibold text-slate-900">${fmtEuro(inpsS2PagatoDaS1)}</span></div>` : '') +
-    scheda(s.s2Nome, quotaS2(), l2, irpefS2 + addS2, inpsS2.totale, nettoS2, 0,
+    scheda(s.s2Nome, quotaS2(), q2, l2, irpefS2 + addS2, inpsS2.totale, nettoS2, 0,
       inpsS2PagatoDaS1 > 0 ? `<div class="flex justify-between text-xs text-slate-600"><span>di cui pagato da ${esc(s.s1Nome)}:</span><span class="font-semibold text-emerald-700">+ ${fmtEuro(inpsS2PagatoDaS1)}</span></div>` : '') +
     `<div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
       <div class="flex justify-between items-center gap-2">
@@ -3390,18 +3394,19 @@ function disegnaVersamentiDash(v, annoDopo, s, iva, extra) {
   const gruppo = (titolo, nota, righe) => `<div class="pt-3">
       <p class="text-xs font-bold text-slate-800">${titolo}</p>${nota ? `<p class="text-[11px] text-slate-500">${nota}</p>` : ''}
       <div class="mt-1 divide-y divide-slate-100">${righe}</div></div>`;
-  const rate4 = (chi, date, totale, nomi, voce) => date.map((d, i) => riga(d, nomi[i], paga(chi, d, i < 3 ? cent(totale / 4) : cent(totale - 3 * cent(totale / 4)), voce))).join('');
+  const rate4 = (chi, date, totale, nomi, voce) => date.map((d, i) => riga(d, nomi[i], paga(chi, d, i < 3 ? cent(totale / 4) : cent(totale - 3 * cent(totale / 4)), voce, `${nomi[i]} ${anno}`))).join('');
   const NOMI_INPS = ['1ª rata', '2ª rata', '3ª rata', '4ª rata'];
   const imposte = (chi, x, lbl, voce) => !x ? '' : gruppo(lbl, `Saldo ${anno} e acconti ${annoDopo}, già tolti i crediti compensati nell'F24.`,
-    riga(GIUGNO, 'saldo e 1° acconto', paga(chi, GIUGNO, x.daGiu, voce)) + riga(NOVEMBRE, '2° acconto', paga(chi, NOVEMBRE, x.daNov, voce)) +
+    riga(GIUGNO, `saldo ${anno} e 1° acconto ${annoDopo}`, paga(chi, GIUGNO, x.daGiu, voce, `saldo ${anno} e 1° acconto ${annoDopo}`)) + riga(NOVEMBRE, `2° acconto ${annoDopo}`, paga(chi, NOVEMBRE, x.daNov, voce, `2° acconto ${annoDopo}`)) +
     (x.resto > 0 ? `<p class="text-[11px] text-emerald-700 pt-1">Credito che avanza: ${fmtEuro(x.resto)}</p>` : ''));
   const totaleDi = (chi) => pagamenti.filter((p) => p.chi === chi && p.voce !== 'IVA').reduce((t, p) => t + p.importo, 0);
   const scheda = (chi, titolo, sotto, contenuto) => {
-    const tot = totaleDi(chi);
+    const tot = totaleDi(chi), acc = v[chi] ? cent((+v[chi].acc1 || 0) + (+v[chi].acc2 || 0)) : 0;
     return `<div class="p-4 rounded-xl bg-white border border-slate-200 flex flex-col">
       <p class="text-sm font-bold text-slate-900">${esc(titolo)}</p><p class="text-[11px] text-slate-500">${sotto}</p>
       <div class="flex-1">${contenuto}</div>
-      <div class="flex justify-between gap-3 text-sm pt-3 mt-3 border-t border-slate-200"><span class="font-bold text-slate-900">Totale per il ${anno}${chi === 'soc' ? ' (IVA esclusa)' : ''}:</span><span class="font-extrabold text-rose-600 whitespace-nowrap">${fmtEuro(tot)}</span></div>
+      <div class="flex justify-between gap-3 text-sm pt-3 mt-3 border-t border-slate-200"><span class="font-bold text-slate-900">Totale di questi versamenti${chi === 'soc' ? ' (IVA esclusa)' : ''}:</span><span class="font-extrabold text-rose-600 whitespace-nowrap">${fmtEuro(tot)}</span></div>
+      ${acc > 0.005 ? `<p class="text-[11px] text-slate-500 mt-1">Dentro ci sono ${fmtEuro(acc)} di acconti ${annoDopo} (prima dei crediti): sono un anticipo sulle tasse del ${annoDopo}, non tasse del ${anno}.</p>` : ''}
     </div>`;
   };
 
@@ -3452,6 +3457,36 @@ function disegnaVersamentiDash(v, annoDopo, s, iva, extra) {
       <tbody>${righe(rigaT, intestazione)}</tbody></table></div>`;
   };
   pagamentiAnno[anno] = pagamenti;
+
+  /* Per anno di pagamento: quello che esce dal conto in un anno di calendario non
+     coincide con le tasse di quell'anno. Nell'anno si pagano IVA, INAIL e INPS fisso
+     dell'anno, più il saldo dell'anno prima e gli acconti (calcolati sull'anno prima). */
+  const nomeChi = { soc: 'Società', s1: s.s1Nome, s2: s.s2Nome };
+  const prima = pagamentiAnno[anno - 1] || null;
+  const colonnaCassa = (titolo, nota, lista) => {
+    lista = [...lista].sort((x, y) => x.p.data - y.p.data);
+    const tot = cent(lista.reduce((t, x) => t + x.p.importo, 0));
+    return `<div class="p-4 rounded-xl border border-slate-200 flex flex-col">
+      <p class="text-sm font-bold text-slate-900">${titolo}</p><p class="text-[11px] text-slate-500">${nota}</p>
+      <div class="flex-1 mt-2 divide-y divide-slate-100">${lista.map(({ p, conti }) => `<div class="flex justify-between gap-3 text-xs py-1">
+        <span class="text-slate-600"><span class="inline-block w-24 text-slate-500">${fmtCol(p.data.getTime())}</span>${esc(p.voce)}${p.rif ? ` (${esc(p.rif)})` : ''}, ${esc(nomeChi[p.chi])} <span class="text-slate-400">· conti del ${conti}</span></span>
+        <span class="font-semibold text-slate-900 whitespace-nowrap">${fmtEuro(p.importo)}</span></div>`).join('') || '<p class="text-xs text-slate-500 py-1">Nessun versamento.</p>'}</div>
+      <div class="flex justify-between gap-3 text-sm pt-3 mt-3 border-t border-slate-200"><span class="font-bold text-slate-900">Totale:</span><span class="font-extrabold text-rose-600 whitespace-nowrap">${fmtEuro(tot)}</span></div>
+    </div>`;
+  };
+  const conAnno = (lista, conti, a) => lista.filter((p) => p.data.getFullYear() === a).map((p) => ({ p, conti }));
+  $('dash-cassa').innerHTML =
+    `<h2 class="text-base font-bold text-slate-900">Per anno di pagamento</h2>
+    <p class="text-xs text-slate-500">Quando escono davvero i soldi. Le imposte sul reddito e l'INPS oltre il minimale di un anno si pagano l'anno dopo (saldo a giugno), insieme agli acconti dell'anno in corso, che si calcolano sull'anno prima. IVA, INAIL e INPS fisso si pagano invece quasi tutti nell'anno stesso. Sono le cifre dei conti dell'app, già tolti i crediti compensati.</p>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
+      ${colonnaCassa(`Si paga nel ${anno}`,
+        prima ? `Dai conti del ${anno - 1} (4° trimestre IVA, ultima rata INPS, saldo ${anno - 1} e acconti ${anno}) e dai conti del ${anno} (IVA, INAIL, INPS fisso).`
+          : `Solo i conti del ${anno}: senza i dati del ${anno - 1} mancano il saldo ${anno - 1} e gli acconti ${anno}.`,
+        [...conAnno(prima || [], anno - 1, anno), ...conAnno(pagamenti, anno, anno)])}
+      ${colonnaCassa(`Si paga nel ${annoDopo}, dai conti del ${anno}`,
+        `Nel ${annoDopo} si aggiungeranno IVA, INAIL e INPS fisso del ${annoDopo}, che oggi non si conoscono.`,
+        conAnno(pagamenti, anno, annoDopo))}
+    </div>`;
   const voci = (chi) => [...new Set(pagamenti.filter((p) => p.chi === chi).map((p) => p.voce))];
   const tabSoc = tabella(pagamenti.filter((p) => p.chi === 'soc'), (rigaT) =>
     voci('soc').map((vo) => rigaT(vo, (p) => p.voce === vo, '', 'text-slate-700', vo === 'IVA')).join('') +
@@ -3463,7 +3498,7 @@ function disegnaVersamentiDash(v, annoDopo, s, iva, extra) {
       rigaT(`Totale ${esc(nome)}`, (p) => p.chi === chi, 'font-semibold', 'font-semibold text-slate-900')).join('') +
     rigaT('Totale soci', () => true, 'bg-slate-50 font-bold', 'font-bold text-slate-900'));
   $('dash-trimestri').innerHTML =
-    `<h2 class="text-base font-bold text-slate-900">Totale da pagare per scadenza: il ${anno}</h2>
+    `<h2 class="text-base font-bold text-slate-900">Totale da pagare per scadenza: conti del ${anno}</h2>
     <p class="text-xs text-slate-500">Gli stessi versamenti del riquadro sopra (acconti ${annoDopo} compresi, crediti già tolti), alle date ufficiali dell'F24 (se la scadenza cade di sabato o domenica si paga il lunedì). Sotto l'IVA è indicato il trimestre a cui si riferisce.</p>
     <div class="mt-4 p-4 rounded-xl border border-slate-200">
       <p class="text-sm font-bold text-slate-900">Società</p>${tabSoc}</div>
@@ -3502,8 +3537,8 @@ function disegnaVersamentiDash(v, annoDopo, s, iva, extra) {
     </div>`;
 
   $('dash-versamenti').innerHTML =
-    `<h2 class="text-base font-bold text-slate-900">Cosa pagare e quando: il ${anno}</h2>
-    <p class="text-xs text-slate-500">Tutti i versamenti dovuti per il ${anno}, ognuno con la sua data. Se la scadenza cade di sabato o domenica, si paga il lunedì.</p>
+    `<h2 class="text-base font-bold text-slate-900">Cosa pagare e quando: conti del ${anno}</h2>
+    <p class="text-xs text-slate-500">Tutti i versamenti che nascono dai conti del ${anno}, ognuno con la sua data: IVA, INAIL e INPS fisso si pagano quasi tutti nel ${anno}; saldo ${anno} e acconti ${annoDopo} (calcolati sul reddito del ${anno}) si pagano nel ${annoDopo}. Se la scadenza cade di sabato o domenica, si paga il lunedì.</p>
     ${ponte}
     <div class="mt-5">
       <div class="flex justify-between items-baseline gap-2"><p class="text-sm font-bold text-slate-800">IVA della società ${anno}</p><p class="text-xs text-slate-500">totale <strong class="text-slate-900">${fmtEuro(totIva)}</strong></p></div>

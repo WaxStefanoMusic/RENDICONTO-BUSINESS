@@ -642,6 +642,13 @@ const INPS_ANNI = {
   2025: { fisso: 4549.70, min: 18555, fascia: 55448, massV: 92413, massN: 120607 },
   2026: { fisso: 4611.64, min: 18808, fascia: 56224, massV: 93707, massN: 122295 },   // fascia 2026 dalla circolare INPS n. 14 del 9/2/2026 (letta su ecnews.it, non sul testo INPS)
 };
+/* Le rate del contributo fisso come le chiede l'INPS: le prime tre uguali,
+   arrotondate ai 5 centesimi, e nell'ultima quello che manca al totale
+   (ricavato dagli F24 pagati: 2025 = 3 × 1.137,45 + 1.137,35; 2026 = 1.152,90 a rata). */
+function rateInps(totale) {
+  const r = Math.round(Math.round(totale * 100) / 4 / 5) * 5 / 100;
+  return [r, r, r, cent(totale - 3 * r)];
+}
 function inpsAnno(anno = appState.anno) {
   /* un anno dopo l'ultimo in tabella (gli acconti dell'anno dopo) usa gli ultimi valori
      ufficiali, a meno che nelle Impostazioni ci sia già un minimale più alto */
@@ -2135,7 +2142,7 @@ function renderAll() {
     const a = accontiVersati(k);
     const inseriti = ['irpef', 'inps', 'com'].some((c) => a[c] !== '' && a[c] != null);
     const acconti = +(inseriti ? a : prec.dett).inps || 0;
-    return cent(quote * (inpsAnno(anno - 1).fisso / 4 + inpsAnno(anno).fisso * 3 / 4) + Math.max(0, prec.inpsSaldo) + acconti);
+    return cent(quote * (rateInps(inpsAnno(anno - 1).fisso)[3] + 3 * rateInps(inpsAnno(anno).fisso)[0]) + Math.max(0, prec.inpsSaldo) + acconti);
   };
   const inpsPagS1 = inpsPagatoAnno('s1', true, inpsS1), inpsPagS2 = inpsPagatoAnno('s2', appState.socio2Inps, inpsS2);
   const impIrpefS1 = imponibileSocio('s1', q1, cent(Math.max(0, q1 - inpsPagS1)));
@@ -3517,7 +3524,7 @@ function disegnaVersamentiDash(v, annoDopo, s, iva, extra) {
   const gruppo = (titolo, nota, righe) => `<div class="pt-3">
       <p class="text-xs font-bold text-slate-800">${titolo}</p>${nota ? `<p class="text-[11px] text-slate-500">${nota}</p>` : ''}
       <div class="mt-1 divide-y divide-slate-100">${righe}</div></div>`;
-  const rate4 = (chi, date, totale, nomi, voce) => date.map((d, i) => riga(d, nomi[i], paga(chi, d, i < 3 ? cent(totale / 4) : cent(totale - 3 * cent(totale / 4)), voce, `${nomi[i]} ${anno}`))).join('');
+  const rate4 = (chi, date, totale, nomi, voce, importi = [0, 1, 2, 3].map((i) => i < 3 ? cent(totale / 4) : cent(totale - 3 * cent(totale / 4)))) => date.map((d, i) => riga(d, nomi[i], paga(chi, d, importi[i], voce, `${nomi[i]} ${anno}`))).join('');
   const NOMI_INPS = ['1ª rata', '2ª rata', '3ª rata', '4ª rata'];
   const imposte = (chi, x, lbl, voce) => !x ? '' : gruppo(lbl, `Saldo ${anno} e acconti ${annoDopo}, già tolti i crediti compensati nell'F24.`,
     riga(GIUGNO, `saldo ${anno} e 1° acconto ${annoDopo}`, paga(chi, GIUGNO, x.daGiu, voce, `saldo ${anno} e 1° acconto ${annoDopo}`)) + riga(NOVEMBRE, `2° acconto ${annoDopo}`, paga(chi, NOVEMBRE, x.daNov, voce, `2° acconto ${annoDopo}`)) +
@@ -3545,9 +3552,9 @@ function disegnaVersamentiDash(v, annoDopo, s, iva, extra) {
     const pagatoDaAltri = chi === 's2' && extra.inps.s2DaS1 && extra.inps.s2 > 0;
     if (pagatoDaAltri) fisso = 0;
     const cont =
-      (fisso > 0 ? gruppo(`INPS ${anno}, contributo fisso`, 'Sul minimale, in 4 rate uguali.', rate4(chi, RATE, fisso, NOMI_INPS, 'INPS contributo fisso')) : '') +
-      (collab > 0 ? gruppo(`INPS ${anno} del collaboratore familiare`, 'Pagato dal titolare, in 4 rate uguali.', rate4(chi, RATE, collab, NOMI_INPS, 'INPS del collaboratore familiare')) : '') +
-      (altro ? gruppo(`INPS ${anno} di ${esc(altro.nome)}, contributo fisso`, `Pagato da ${esc(nome)}, in 4 rate uguali.`, rate4(chi, RATE, altro.importo, NOMI_INPS, `INPS fisso di ${esc(altro.nome)}`)) : '') +
+      (fisso > 0 ? gruppo(`INPS ${anno}, contributo fisso`, 'Sul minimale, in 4 rate: le prime tre uguali, l\'ultima con il resto.', rate4(chi, RATE, fisso, NOMI_INPS, 'INPS contributo fisso', rateInps(fisso))) : '') +
+      (collab > 0 ? gruppo(`INPS ${anno} del collaboratore familiare`, 'Pagato dal titolare, in 4 rate.', rate4(chi, RATE, collab, NOMI_INPS, 'INPS del collaboratore familiare', rateInps(collab))) : '') +
+      (altro ? gruppo(`INPS ${anno} di ${esc(altro.nome)}, contributo fisso`, `Pagato da ${esc(nome)}, in 4 rate.`, rate4(chi, RATE, altro.importo, NOMI_INPS, `INPS fisso di ${esc(altro.nome)}`, rateInps(altro.importo))) : '') +
       (pagatoDaAltri ? gruppo(`INPS ${anno}, contributo fisso`, `Lo paga ${esc(s.s1Nome)}: le rate sono nel suo riquadro.`, '') : '') +
       imposte(chi, x, 'IRPEF, addizionali e INPS sul reddito', 'IRPEF, addizionali e INPS sul reddito');
     return scheda(chi, nome, fisso > 0 || altro ? 'INPS, IRPEF e addizionali' : pagatoDaAltri ? `IRPEF e addizionali (INPS pagato da ${esc(s.s1Nome)})` : 'IRPEF e addizionali (INPS non dovuto)', cont);

@@ -84,7 +84,7 @@ const STATO_VUOTO = () => ({
   inail: {},                   // anno -> premio INAIL annuo dei soci { s1, s2 }
   fiscale: {},                 // anno -> { s1/s2: { detr, irpef, inps, com }, irap }: altre detrazioni IRPEF e acconti versati nell'anno
   impostazioni: IMPOSTAZIONI_BASE(),
-  descrizioni: {},             // testi dei riquadri cambiati a mano: 'tab|testo originale senza cifre' -> nuovo testo
+  descrizioni: {},             // descrizioni dei riquadri cambiate a mano: 'tab|testo originale senza cifre' -> nuovo testo, con le cifre come segnaposto
   entrate: [],                 // tipo 'Fattura' → Fatture emesse, 'Corrispettivi' → Corrispettivi
   acquisti: [],                // sezione 'fornitori' → Fatture ricevute, 'estero' → Autofatture/Fatture estere, 'spese' → Abbonamenti/Acquisti/Spese, 'polizze' → Polizze/Assicurazioni
   parcelle: [],                // fatture del commercialista, con la ritenuta d'acconto
@@ -2527,12 +2527,38 @@ if (DESKTOP && window.gestionale.onMenu) {
 /* Si può cambiare il testo descrittivo di un riquadro, non le cifre né le tabelle.
    La modifica è legata alla sezione e al testo originale senza le cifre: così resta
    valida quando cambiano anno e importi, e sparisce da sola se l'app cambia la frase. */
-const descNorm = (t) => t.replace(/\s+/g, ' ').trim().replace(/[\d.,]*\d[\d.,]*/g, '#');
+const NUM_DESC = /\d+(?:[.,]\d+)*/g;
+const descNorm = (t) => t.replace(/\s+/g, ' ').trim().replace(NUM_DESC, '#');
+/* Le cifre dentro una descrizione restano dell'app: nel testo salvato ogni numero
+   dell'originale diventa un segnaposto (⟦0⟧, ⟦1⟧…) e a ogni disegno si rimette
+   il numero calcolato in quel momento. Un numero scritto a mano resta com'è. */
+function descModello(testo, originale) {
+  const nums = originale.match(NUM_DESC) || [];
+  const usati = new Set();
+  return testo.replace(/[⟦⟧]/g, '').replace(NUM_DESC, (n) => {
+    const i = nums.findIndex((x, k) => x === n && !usati.has(k));
+    if (i < 0) return n;
+    usati.add(i);
+    return '⟦' + i + '⟧';
+  });
+}
+function descRiempi(modello, originale) {
+  const nums = originale.match(NUM_DESC) || [];
+  return modello.replace(/⟦(\d+)⟧/g, (_, i) => nums[+i] ?? '');
+}
+/* Modificabili solo le frasi di spiegazione: non i titoli, non le righe «voce: valore»,
+   non date e importi, niente dentro tabelle, moduli e pulsanti. */
 function descEditabile(el) {
   const p = el && el.closest ? el.closest('p') : null;
   if (!p || !p.closest('.tab-content') || p.closest('table, form, button, label, a')) return null;
-  if (/font-extrabold|text-2xl|text-xl|text-lg/.test(p.className) || p.querySelector('input, select, textarea, button')) return null;
-  return (p.dataset.descMod || p.textContent.trim()) ? p : null;
+  if (p.dataset.descMod) return p;
+  if (/font-(extra)?bold|font-semibold|uppercase|text-2xl|text-xl|text-lg/.test(p.className) || p.querySelector('input, select, textarea, button')) return null;
+  const t = p.textContent.replace(/\s+/g, ' ').trim();
+  const lettere = (x) => x.replace(/[^A-Za-zÀ-ÿ]/g, '').length;
+  if (lettere(t) < 20) return null;
+  const dp = t.indexOf(': ');
+  if (dp > 0 && dp <= 40 && lettere(t.slice(dp)) < 30) return null;     // «Scadenza: lun 18 maggio 2026», «Fatture nell'anno: 45»
+  return p;
 }
 const chiaveDesc = (p, testo) => p.closest('.tab-content').id + '|' + descNorm(testo);
 function applicaDescrizioni() {
@@ -2540,17 +2566,21 @@ function applicaDescrizioni() {
   if (!Object.keys(d).length && !document.querySelector('[data-desc-mod]')) return;
   document.querySelectorAll('.tab-content p').forEach((p) => {
     if (p.dataset.descMod) {
-      const k = chiaveDesc(p, p.dataset.descOrig);
-      if (d[k] != null && p.textContent === d[k]) return;          // già a posto
-      if (d[k] != null && p.dataset.descMesso === p.textContent) { p.textContent = p.dataset.descMesso = d[k]; return; }   // testo appena cambiato
-      if (p.dataset.descMesso === p.textContent) p.innerHTML = p.dataset.descHtml;   // modifica tolta: torna l'originale
+      const m = d[chiaveDesc(p, p.dataset.descOrig)];
+      const nostro = p.dataset.descMesso === p.textContent;        // il testo è ancora quello messo da qui
+      if (m != null && nostro) {
+        const t = descRiempi(m, p.dataset.descOrig);
+        if (t !== p.textContent) p.textContent = p.dataset.descMesso = t;
+        return;
+      }
+      if (nostro) p.innerHTML = p.dataset.descHtml;                // modifica tolta: torna l'originale
       delete p.dataset.descMod; delete p.dataset.descOrig; delete p.dataset.descHtml; delete p.dataset.descMesso;   // oppure l'app ha riscritto il testo
     }
     if (!descEditabile(p)) return;
-    const nuovo = d[chiaveDesc(p, p.textContent)];
-    if (nuovo == null) return;
+    const m = d[chiaveDesc(p, p.textContent)];
+    if (m == null) return;
     p.dataset.descOrig = p.textContent; p.dataset.descHtml = p.innerHTML; p.dataset.descMod = '1';
-    p.textContent = p.dataset.descMesso = nuovo;
+    p.textContent = p.dataset.descMesso = descRiempi(m, p.dataset.descOrig);
   });
 }
 let descInCorso = null;       // paragrafo su cui si è fatto clic col tasto destro
@@ -2576,9 +2606,10 @@ function salvaDescrizione(testo) {
   const p = descInCorso;
   chiudi($('desc-modal'));
   if (!p || !p.isConnected) return;
-  const k = chiaveDesc(p, p.dataset.descMod ? p.dataset.descOrig : p.textContent);
+  const orig = p.dataset.descMod ? p.dataset.descOrig : p.textContent;
+  const k = chiaveDesc(p, orig);
   appState.descrizioni = { ...(appState.descrizioni || {}) };
-  if (testo == null || !testo.trim()) delete appState.descrizioni[k]; else appState.descrizioni[k] = testo.trim();
+  if (testo == null || !testo.trim()) delete appState.descrizioni[k]; else appState.descrizioni[k] = descModello(testo.trim(), orig);
   saveState();
   applicaDescrizioni();
   renderAll();               // i testi originali con anno e nomi si ridisegnano

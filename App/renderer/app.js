@@ -579,6 +579,9 @@ function irpefLorda(imponibile) {
 /* Detrazione per redditi d'impresa (art. 13, comma 5 TUIR): per legge si
    calcola sul reddito COMPLESSIVO, cioè prima di togliere i contributi INPS. */
 function detrazioneImpresa(redditoComplessivo) {
+  // spetta solo alle imprese in contabilità semplificata (art. 13, comma 5, TUIR richiama l'art. 66):
+  // in contabilità ordinaria la quota del socio non dà questa detrazione
+  if (imp().regime === 'ordinaria') return 0;
   const r = Math.max(0, redditoComplessivo);
   if (r <= 5500) return 1265;
   if (r <= 28000) return cent(500 + 765 * ((28000 - r) / 22500));

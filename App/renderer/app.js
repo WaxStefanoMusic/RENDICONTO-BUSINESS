@@ -2525,6 +2525,7 @@ function renderAll() {
     inps: { s1: inpsS1.fisso, s2: inpsS2.fisso, collab: inpsCollab, s2DaS1: inpsS2PagatoDaS1 > 0 },
     inail: { s1: +inail.s1 || 0, s2: +inail.s2 || 0 },
     carico: caricoSoci,
+    irpefAdd: cent(irpefS1 + addS1 + irpefS2 + addS2),   // la parte di imposte del carico; il resto è INPS
     irap: irapSocieta,
   });
   disegnaAvvisiPolizze();
@@ -3539,8 +3540,12 @@ function disegnaVersamentiDash(v, annoDopo, s, iva, extra) {
       <div class="mt-1 divide-y divide-slate-100">${righe}</div></div>`;
   const rate4 = (chi, date, totale, nomi, voce, importi = [0, 1, 2, 3].map((i) => i < 3 ? cent(totale / 4) : cent(totale - 3 * cent(totale / 4)))) => date.map((d, i) => riga(d, nomi[i], paga(chi, d, importi[i], voce, `${nomi[i]} ${anno}`))).join('');
   const NOMI_INPS = ['1ª rata', '2ª rata', '3ª rata', '4ª rata'];
-  const imposte = (chi, x, lbl, voce) => !x ? '' : gruppo(lbl, `Saldo ${anno} e acconti ${annoDopo}, già tolti i crediti compensati nell'F24.`,
-    riga(GIUGNO, `saldo ${anno} e 1° acconto ${annoDopo}`, paga(chi, GIUGNO, x.daGiu, voce, `saldo ${anno} e 1° acconto ${annoDopo}`)) + riga(NOVEMBRE, `2° acconto ${annoDopo}`, paga(chi, NOVEMBRE, x.daNov, voce, `2° acconto ${annoDopo}`)) +
+  const imposte = (chi, x, lbl, voce) => !x ? '' : gruppo(lbl, `Saldo ${anno} e acconti ${annoDopo}, già tolti i crediti compensati nell'F24 (prima dal saldo, poi dal 1° acconto).`,
+    /* giugno in due righe: il saldo dell'anno e il 1° acconto dell'anno dopo.
+       I crediti compensati tolgono prima dal saldo, poi dall'acconto. */
+    (() => { const saldoPag = cent(Math.min(x.daGiu, Math.max(0, cent((+x.saldo || 0) - (+x.usatoGiu || 0))))), accPag = cent(x.daGiu - saldoPag);
+      return riga(GIUGNO, `saldo ${anno}`, paga(chi, GIUGNO, saldoPag, voce, `saldo ${anno}`)) +
+        riga(GIUGNO, `1° acconto ${annoDopo}`, paga(chi, GIUGNO, accPag, voce, `1° acconto ${annoDopo}`)); })() + riga(NOVEMBRE, `2° acconto ${annoDopo}`, paga(chi, NOVEMBRE, x.daNov, voce, `2° acconto ${annoDopo}`)) +
     (x.resto > 0 ? `<p class="text-[11px] text-emerald-700 pt-1">Credito che avanza: ${fmtEuro(x.resto)}</p>` : ''));
   const totaleDi = (chi) => pagamenti.filter((p) => p.chi === chi && p.voce !== 'IVA').reduce((t, p) => t + p.importo, 0);
   const scheda = (chi, titolo, sotto, contenuto) => {
@@ -3664,7 +3669,9 @@ function disegnaVersamentiDash(v, annoDopo, s, iva, extra) {
       <p class="font-bold">Dal «Carico fiscale» in alto a quanto si versa con gli F24</p>
       <p class="mt-1">Il Carico fiscale è quanto costano ai soci, in imposte e INPS, i redditi del ${anno}; l'IRAP la paga la società. Con gli F24 si versa un'altra cifra: ecco il passaggio, voce per voce.</p>
       <div class="mt-2 max-w-xl divide-y divide-indigo-100">
-        ${rp(`Carico fiscale + INPS soci del ${anno} (in alto)`, extra.carico, '', 'font-bold')}
+        ${rp(`IRPEF e addizionali dei soci del ${anno}`, extra.irpefAdd)}
+        ${rp(`INPS dei soci del ${anno} (fisso e sul reddito${extra.inps.collab > 0 ? ', con il collaboratore' : ''})`, cent(extra.carico - extra.irpefAdd), '+ ')}
+        ${rp(`Carico fiscale + INPS soci del ${anno} (in alto)`, extra.carico, '= ', 'font-bold')}
         ${extra.irap > 0.005 ? rp(`IRAP ${anno} della società (dalle imposte della società, in alto)`, extra.irap, '+ ') : ''}
         ${rit > 0.005 ? rp("Ritenute d'acconto subite dalla società", rit, '− ') : ''}
         ${accPrima > 0.005 ? rp(`Acconti ${anno} già versati o compensati con i crediti nel ${anno} (soci e IRAP)`, accPrima, '− ') : ''}

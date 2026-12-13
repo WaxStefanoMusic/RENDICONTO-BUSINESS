@@ -59,6 +59,7 @@ const IMPOSTAZIONI_BASE = () => ({
   commSw: 100,
   irpef1: 23, irpef2: 35, irpef3: 43,
   irpef2Dal2026: 33,           // secondo scaglione dal 2026 (legge 199/2025); prima 35%
+  accontiPct: 100,             // acconti dell'anno dopo che si pensa di versare (%): la legge chiede il 100%
   // addizionale regionale: aliquote sugli scaglioni IRPEF (fino a 15.000, 28.000, 50.000 e oltre);
   // addizionale comunale: aliquota unica su tutto il reddito, salvo la soglia di esenzione del comune
   addReg1: 1.23, addReg2: 1.23, addReg3: 1.23, addReg4: 1.23,
@@ -390,7 +391,7 @@ const CAMPI_IMP = [
   ['set-s1-nome', 's1Nome', 't'], ['set-s1-quota', 's1Quota', 'n'],
   ['set-s2-nome', 's2Nome', 't'], ['set-collab-nome', 'collabNome', 't'],
   ['set-comm-lordo', 'commLordo', 'n'], ['set-comm-imp', 'commImp', 'n'], ['set-comm-sw', 'commSw', 'n'],
-  ['set-irpef1', 'irpef1', 'n'], ['set-irpef2', 'irpef2', 'n'], ['set-irpef2-2026', 'irpef2Dal2026', 'n'], ['set-irpef3', 'irpef3', 'n'],
+  ['set-irpef1', 'irpef1', 'n'], ['set-irpef2', 'irpef2', 'n'], ['set-irpef2-2026', 'irpef2Dal2026', 'n'], ['set-acconti-pct', 'accontiPct', 'n'], ['set-irpef3', 'irpef3', 'n'],
   ['set-add-reg1', 'addReg1', 'n'], ['set-add-reg2', 'addReg2', 'n'], ['set-add-reg3', 'addReg3', 'n'], ['set-add-reg4', 'addReg4', 'n'],
   ['set-add-com', 'addCom', 'n'], ['set-add-com-esenz', 'addComEsenz', 'n'],
   ['set-irap', 'irap', 'n'], ['set-irap-ded', 'irapDed', 'n'],
@@ -2217,6 +2218,13 @@ function renderAll() {
   // l'INPS calcola l'acconto sul reddito arrotondato all'euro (verificato sulle rate pagate nel 2026)
   const inpsAccS1 = calcolaInpsCommercianti(Math.round(q1), true, appState.inpsAnte96.s1, appState.anno + 1).eccedenza;
   const inpsAccS2 = calcolaInpsCommercianti(Math.round(q2), appState.socio2Inps, appState.inpsAnte96.s2, appState.anno + 1).eccedenza;
+  /* Acconti dell'anno dopo: per legge il 100%. Nelle Impostazioni si può indicare
+     una percentuale più bassa (quanto si pensa di versare): vale solo se l'anno
+     dopo non ha ancora dati, e accanto resta sempre scritta la cifra piena. */
+  const pctAcc = (() => { const p = +imp().accontiPct; return p > 0 && p < 100 && !annoConDati(appState.anno + 1) ? p : 100; })();
+  const ridotto = (x) => pctAcc === 100 ? x : cent(x * pctAcc / 100);
+  const rigaPieni = (pieni) => pctAcc === 100 || pieni <= 0 ? '' :
+    riga(`Acconti ridotti al ${fmtPct(pctAcc)} per tua scelta (Impostazioni). Per legge il 100% è:`, fmtEuro(pieni), 'text-amber-700');
   const righeVersamenti = (k, irpef, inpsEcc, add, rit = 0, inpsAcc = inpsEcc) => {
     // le ritenute subite riducono l'IRPEF da versare, e quindi anche gli acconti
     irpef = irpef - rit;
@@ -2233,15 +2241,17 @@ function renderAll() {
     const baseAcc = Math.max(0, irpef) > 51.65 ? Math.max(0, irpef) : 0;
     const [accIrpef1, accIrpef2] = divisoAcconto(baseAcc);
     const meta = (x) => cent(x * 0.5);
-    const acc1 = cent(accIrpef1 + meta(inpsAcc) + cent(add.comunale * 0.3));
-    const acc2 = cent(accIrpef2 + inpsAcc - meta(inpsAcc));
+    const acc1Pieno = cent(accIrpef1 + meta(inpsAcc) + cent(add.comunale * 0.3));
+    const acc2Pieno = cent(accIrpef2 + inpsAcc - meta(inpsAcc));
+    const acc1 = ridotto(acc1Pieno), acc2 = ridotto(acc2Pieno);
     const giugno = cent(Math.max(0, sIrpef) + Math.max(0, sInps) + add.regionale + Math.max(0, sCom) + acc1);
     // credito avanzato dall'anno prima: quello calcolato, oppure quello inserito (rigo RN36 meno RN37) se l'anno prima manca o è diverso
     const credIns = datoSocio(k, 'credPrec');
     const riporto = credIns != null ? cent(credIns) : prec ? prec.resto : 0;
     const crediti = cent(Math.max(0, -sIrpef) + Math.max(0, -sInps) + Math.max(0, -sCom) + riporto);
     versamenti[k] = { saldo: cent(giugno - acc1), acc1, acc2, riporto, stimati: !!stimati, rit, accVersati: cent(accIrpef + accInps + accCom), inpsSaldo: sInps,
-      dett: { irpef: baseAcc, inps: inpsAcc, com: cent(add.comunale * 0.3) }, ...compensa(giugno, acc2, crediti, k) };
+      accPieni: cent(acc1Pieno + acc2Pieno), pctAcc,
+      dett: { irpef: ridotto(baseAcc), inps: ridotto(inpsAcc), com: ridotto(cent(add.comunale * 0.3)) }, ...compensa(giugno, acc2, crediti, k) };
     return `<div class="mt-2 pt-3 border-t-2 border-dashed border-slate-200 space-y-2.5">` +
       titoloInps(`Versamenti F24 calcolati sul ${appState.anno}: si pagano nel ${annoDopo}`) +
       (rit > 0 ? riga('Ritenute d\'acconto attribuite:', '- ' + fmtEuro(rit), 'text-emerald-700') : '') +
@@ -2256,6 +2266,7 @@ function renderAll() {
       riga('Saldo addizionale comunale:', importoSaldo(sCom), clsSaldo(sCom)) +
       riga(`1° acconto ${annoDopo} (giugno):`, fmtEuro(acc1)) +
       riga(`2° acconto ${annoDopo} (novembre):`, fmtEuro(acc2)) +
+      rigaPieni(cent(acc1Pieno + acc2Pieno)) +
       righeCompensazione(giugno, acc2, crediti, -sIrpef > 5000, k);
   };
   /* I crediti dei saldi si usano nell'F24 (compensazione) per pagare quanto
@@ -2386,9 +2397,10 @@ function renderAll() {
       const valIrap = fiscaleAnno().irap, prec = precedente && precedente.soc;
       const stimato = (valIrap === '' || valIrap == null) && prec;
       const acc = stimato ? cent(prec.acc1 + prec.acc2) : +valIrap || 0, saldo = cent(irapSocieta - acc);
-      const [irapAcc1, irapAcc2] = divisoAcconto(irapSocieta > 51.65 ? irapSocieta : 0);   // stesse soglie dell'IRPEF
+      const [irapAcc1P, irapAcc2P] = divisoAcconto(irapSocieta > 51.65 ? irapSocieta : 0);   // stesse soglie dell'IRPEF
+      const irapAcc1 = ridotto(irapAcc1P), irapAcc2 = ridotto(irapAcc2P);
       const riporto = prec ? prec.resto : 0, crediti = Math.max(0, -saldo) + riporto;
-      versamenti.soc = { saldo: Math.max(0, saldo), acc1: irapAcc1, acc2: irapAcc2, riporto, stimati: !!stimato, rit: 0, accVersati: acc,
+      versamenti.soc = { saldo: Math.max(0, saldo), acc1: irapAcc1, acc2: irapAcc2, riporto, stimati: !!stimato, rit: 0, accVersati: acc, accPieni: cent(irapAcc1P + irapAcc2P), pctAcc,
         ...compensa(cent(Math.max(0, saldo) + irapAcc1), irapAcc2, crediti, 'soc') };
       return `<div class="mt-2 pt-3 border-t-2 border-dashed border-slate-200 space-y-2.5">` +
         titoloInps(`IRAP: versamenti F24 calcolati sul ${appState.anno}, si pagano nel ${annoDopo}`) +
@@ -2399,6 +2411,7 @@ function renderAll() {
         riga(`Saldo IRAP (giugno ${annoDopo}):`, importoSaldo(saldo), clsSaldo(saldo)) +
         riga(`1° acconto IRAP ${annoDopo} (giugno):`, fmtEuro(irapAcc1)) +
         riga(`2° acconto IRAP ${annoDopo} (novembre):`, fmtEuro(irapAcc2)) +
+        rigaPieni(cent(irapAcc1P + irapAcc2P)) +
         righeCompensazione(cent(Math.max(0, saldo) + irapAcc1), irapAcc2, crediti, false, 'soc');
     })();
   versamentiAnno[anno] = versamenti;
@@ -3536,7 +3549,7 @@ function disegnaVersamentiDash(v, annoDopo, s, iva, extra) {
       <p class="text-sm font-bold text-slate-900">${esc(titolo)}</p><p class="text-[11px] text-slate-500">${sotto}</p>
       <div class="flex-1">${contenuto}</div>
       <div class="flex justify-between gap-3 text-sm pt-3 mt-3 border-t border-slate-200"><span class="font-bold text-slate-900">Totale di questi versamenti${chi === 'soc' ? ' (IVA esclusa)' : ''}:</span><span class="font-extrabold text-rose-600 whitespace-nowrap">${fmtEuro(tot)}</span></div>
-      ${acc > 0.005 ? `<p class="text-[11px] text-slate-500 mt-1">Dentro ci sono ${fmtEuro(acc)} di acconti ${annoDopo} (prima dei crediti): sono un anticipo sulle tasse del ${annoDopo}, non tasse del ${anno}.</p>` : ''}
+      ${acc > 0.005 ? `<p class="text-[11px] text-slate-500 mt-1">Dentro ci sono ${fmtEuro(acc)} di acconti ${annoDopo} (prima dei crediti): sono un anticipo sulle tasse del ${annoDopo}, non tasse del ${anno}.${v[chi] && v[chi].pctAcc < 100 ? ` Sono ridotti al ${fmtPct(v[chi].pctAcc)} per tua scelta: per legge il 100% è ${fmtEuro(v[chi].accPieni)}.` : ''}</p>` : ''}
     </div>`;
   };
 
@@ -3655,7 +3668,7 @@ function disegnaVersamentiDash(v, annoDopo, s, iva, extra) {
         ${extra.irap > 0.005 ? rp(`IRAP ${anno} della società (dalle imposte della società, in alto)`, extra.irap, '+ ') : ''}
         ${rit > 0.005 ? rp("Ritenute d'acconto subite dalla società", rit, '− ') : ''}
         ${accPrima > 0.005 ? rp(`Acconti ${anno} già versati o compensati con i crediti nel ${anno} (soci e IRAP)`, accPrima, '− ') : ''}
-        ${accDopo > 0.005 ? rp(`Acconti ${annoDopo}: anticipo sulle tasse dell'anno dopo (soci e IRAP)`, accDopo, '+ ') : ''}
+        ${accDopo > 0.005 ? rp(`Acconti ${annoDopo}: anticipo sulle tasse dell'anno dopo (soci e IRAP)${parti.some((x) => x.pctAcc < 100) ? `, ridotti al ${fmtPct(parti.find((x) => x.pctAcc < 100).pctAcc)} per tua scelta: per legge il 100% è ${fmtEuro(somma((x) => x.accPieni))}` : ''}`, accDopo, '+ ') : ''}
         ${credPrima > 0.005 ? rp(`Crediti avanzati dal ${anno - 1}, usati nell'F24`, credPrima, '− ') : ''}
         ${credResta > 0.005 ? rp('Crediti che restano da usare (non scalati qui)', credResta, '+ ') : ''}
         ${rp('Da versare con gli F24 per imposte e INPS', atteso, '= ', 'font-bold text-sm')}

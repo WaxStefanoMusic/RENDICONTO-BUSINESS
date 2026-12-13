@@ -638,9 +638,9 @@ function calcolaAddizionali(imponibile) {
    l'aliquota sale di un punto. Gli anni che non sono qui (o i valori che
    mancano) usano le Impostazioni. */
 const INPS_ANNI = {
-  2024: { fisso: 4515.43, min: 18415, fascia: 55008 },
-  2025: { fisso: 4549.70, min: 18555, fascia: 55448 },
-  2026: { fisso: 4611.60, min: 18808, fascia: 56224 },   // fascia 2026 dalla circolare INPS n. 14 del 9/2/2026 (letta su ecnews.it, non sul testo INPS)
+  2024: { fisso: 4515.43, min: 18415, fascia: 55008, massV: 91680, massN: 119650 },
+  2025: { fisso: 4549.70, min: 18555, fascia: 55448, massV: 92413, massN: 120607 },
+  2026: { fisso: 4611.64, min: 18808, fascia: 56224, massV: 93707, massN: 122295 },   // fascia 2026 dalla circolare INPS n. 14 del 9/2/2026 (letta su ecnews.it, non sul testo INPS)
 };
 function inpsAnno(anno = appState.anno) {
   /* un anno dopo l'ultimo in tabella (gli acconti dell'anno dopo) usa gli ultimi valori
@@ -648,16 +648,18 @@ function inpsAnno(anno = appState.anno) {
   const s = imp(), ultimo = Math.max(...Object.keys(INPS_ANNI).map(Number));
   const t = INPS_ANNI[anno] || (anno > ultimo && !(+s.inpsMin > INPS_ANNI[ultimo].min) ? INPS_ANNI[ultimo] : null);
   const fascia = +(t && t.fascia) || +s.inpsFascia || Infinity;
-  return t ? { fisso: t.fisso, min: t.min, fascia, ufficiale: true } : { fisso: +s.inpsFisso || 0, min: +s.inpsMin || 0, fascia, ufficiale: false };
+  // massimale: con contributi prima del 1996 (massV) o solo dal 1996 (massN)
+  const massV = +(t && t.massV) || +s.inpsMassVecchi || Infinity, massN = +(t && t.massN) || +s.inpsMassNuovi || Infinity;
+  return t ? { fisso: t.fisso, min: t.min, fascia, massV, massN, ufficiale: true } : { fisso: +s.inpsFisso || 0, min: +s.inpsMin || 0, fascia, massV, massN, ufficiale: false };
 }
 
 /* anno: quello dei valori INPS da usare (gli acconti dell'anno dopo si
    calcolano sul reddito di quest'anno ma con minimale e fascia dell'anno dopo) */
 function calcolaInpsCommercianti(redditoQuota, attivo, ante96 = false, anno = appState.anno) {
   const s = imp();
-  const massimale = +(ante96 ? s.inpsMassVecchi : s.inpsMassNuovi) || Infinity;
+  const { fisso, min, fascia: f, massV, massN } = inpsAnno(anno);
+  const massimale = ante96 ? massV : massN;
   if (!attivo) return { fisso: 0, fascia1: 0, fascia2: 0, eccedenza: 0, totale: 0, massimale, oltreMassimale: false };
-  const { fisso, min, fascia: f } = inpsAnno(anno);
   const fascia = Math.max(min, f);
   const base = Math.min(Math.max(0, redditoQuota), massimale);
   const fascia1 = Math.max(0, Math.min(base, fascia) - min) * ((+s.inpsAliq || 0) / 100);
@@ -1762,7 +1764,7 @@ function renderTesti() {
   for (const k of ['s1', 's2']) $('txt-inail-' + k).textContent = +inailAnno()[k] > 0
     ? `Solo per il ${anno}: ogni anno ha il suo premio.`
     : `Nessun premio INAIL nel ${anno} (lascia vuoto se il socio non è più assicurato).`;
-  for (const k of ['s1', 's2']) $('txt-mass-' + k).textContent = `Massimale ${fmtEuro(appState.inpsAnte96[k] ? s.inpsMassVecchi : s.inpsMassNuovi)}: oltre non si paga INPS.`;
+  for (const k of ['s1', 's2']) $('txt-mass-' + k).textContent = `Massimale ${fmtEuro(appState.inpsAnte96[k] ? inpsAnno().massV : inpsAnno().massN)}: oltre non si paga INPS.`;
   $('txt-inps-collab').textContent = `Nessuno stipendio. Se attivo, conta i contributi INPS minimali (${fmtEuro(inpsAnno().fisso)} nel ${anno}), pagati da ${s.s1Nome}.`;
   $('lbl-socio2-inps').textContent = appState.socio2Inps ? 'INPS attivo' : 'Non attivo';
   $('lbl-collab-inps').textContent = appState.collabInps ? 'INPS attivo' : 'Cessato';
@@ -2205,8 +2207,9 @@ function renderAll() {
   const divisoAcconto = (x) => x <= 0 ? [0, 0] : x <= 257.52 ? [0, cent(x)] : [cent(x * 0.5), cent(x - cent(x * 0.5))];
   /* gli acconti INPS dell'anno dopo: sul reddito di quest'anno, ma con
      minimale e fascia dell'anno dopo (come li calcola l'INPS) */
-  const inpsAccS1 = calcolaInpsCommercianti(q1, true, appState.inpsAnte96.s1, appState.anno + 1).eccedenza;
-  const inpsAccS2 = calcolaInpsCommercianti(q2, appState.socio2Inps, appState.inpsAnte96.s2, appState.anno + 1).eccedenza;
+  // l'INPS calcola l'acconto sul reddito arrotondato all'euro (verificato sulle rate pagate nel 2026)
+  const inpsAccS1 = calcolaInpsCommercianti(Math.round(q1), true, appState.inpsAnte96.s1, appState.anno + 1).eccedenza;
+  const inpsAccS2 = calcolaInpsCommercianti(Math.round(q2), appState.socio2Inps, appState.inpsAnte96.s2, appState.anno + 1).eccedenza;
   const righeVersamenti = (k, irpef, inpsEcc, add, rit = 0, inpsAcc = inpsEcc) => {
     // le ritenute subite riducono l'IRPEF da versare, e quindi anche gli acconti
     irpef = irpef - rit;

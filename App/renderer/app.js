@@ -640,10 +640,13 @@ function calcolaAddizionali(imponibile) {
 const INPS_ANNI = {
   2024: { fisso: 4515.43, min: 18415, fascia: 55008 },
   2025: { fisso: 4549.70, min: 18555, fascia: 55448 },
-  2026: { fisso: 4611.60, min: 18808, fascia: 56224 },   // circolare INPS n. 14 del 9/2/2026
+  2026: { fisso: 4611.60, min: 18808, fascia: 56224 },   // fascia 2026 dalla circolare INPS n. 14 del 9/2/2026 (letta su ecnews.it, non sul testo INPS)
 };
 function inpsAnno(anno = appState.anno) {
-  const s = imp(), t = INPS_ANNI[anno];
+  /* un anno dopo l'ultimo in tabella (gli acconti dell'anno dopo) usa gli ultimi valori
+     ufficiali, a meno che nelle Impostazioni ci sia già un minimale più alto */
+  const s = imp(), ultimo = Math.max(...Object.keys(INPS_ANNI).map(Number));
+  const t = INPS_ANNI[anno] || (anno > ultimo && !(+s.inpsMin > INPS_ANNI[ultimo].min) ? INPS_ANNI[ultimo] : null);
   const fascia = +(t && t.fascia) || +s.inpsFascia || Infinity;
   return t ? { fisso: t.fisso, min: t.min, fascia, ufficiale: true } : { fisso: +s.inpsFisso || 0, min: +s.inpsMin || 0, fascia, ufficiale: false };
 }

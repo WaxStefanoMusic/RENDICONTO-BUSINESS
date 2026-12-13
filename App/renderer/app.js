@@ -2208,7 +2208,9 @@ function renderAll() {
     const acc1 = cent(accIrpef1 + meta(inpsAcc) + cent(add.comunale * 0.3));
     const acc2 = cent(accIrpef2 + inpsAcc - meta(inpsAcc));
     const giugno = cent(Math.max(0, sIrpef) + Math.max(0, sInps) + add.regionale + Math.max(0, sCom) + acc1);
-    const riporto = prec ? prec.resto : 0;               // credito avanzato dall'anno prima
+    // credito avanzato dall'anno prima: quello calcolato, oppure quello inserito (rigo RN36 meno RN37) se l'anno prima manca o è diverso
+    const credIns = datoSocio(k, 'credPrec');
+    const riporto = credIns != null ? cent(credIns) : prec ? prec.resto : 0;
     const crediti = cent(Math.max(0, -sIrpef) + Math.max(0, -sInps) + Math.max(0, -sCom) + riporto);
     versamenti[k] = { saldo: cent(giugno - acc1), acc1, acc2, riporto, stimati: !!stimati, rit, accVersati: cent(accIrpef + accInps + accCom), inpsSaldo: sInps,
       dett: { irpef: baseAcc, inps: inpsAcc, com: cent(add.comunale * 0.3) }, ...compensa(giugno, acc2, crediti, k) };

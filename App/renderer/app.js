@@ -84,6 +84,7 @@ const STATO_VUOTO = () => ({
   inail: {},                   // anno -> premio INAIL annuo dei soci { s1, s2 }
   fiscale: {},                 // anno -> { s1/s2: { detr, irpef, inps, com }, irap }: altre detrazioni IRPEF e acconti versati nell'anno
   impostazioni: IMPOSTAZIONI_BASE(),
+  descrizioni: {},             // testi dei riquadri cambiati a mano: 'tab|testo originale senza cifre' -> nuovo testo
   entrate: [],                 // tipo 'Fattura' → Fatture emesse, 'Corrispettivi' → Corrispettivi
   acquisti: [],                // sezione 'fornitori' → Fatture ricevute, 'estero' → Autofatture/Fatture estere, 'spese' → Abbonamenti/Acquisti/Spese, 'polizze' → Polizze/Assicurazioni
   parcelle: [],                // fatture del commercialista, con la ritenuta d'acconto
@@ -162,6 +163,7 @@ function normalizza(s) {
   st.entrate = (Array.isArray(st.entrate) ? st.entrate : []).map((e) => (e.tipo === 'Fattura' && e.nc == null && (/^nota di credito/i.test(e.desc || '') || +e.totale < 0) ? { ...e, nc: true } : e));
   st.acquisti = (Array.isArray(st.acquisti) ? st.acquisti : []).map((a) => ({ ...a, sezione: sezioneDi(a) }));
   st.parcelle = Array.isArray(st.parcelle) ? st.parcelle : [];
+  if (typeof st.descrizioni !== 'object' || st.descrizioni === null || Array.isArray(st.descrizioni)) st.descrizioni = {};
   st.regole = Array.isArray(st.regole) ? st.regole.filter((r) => r && r.dest && (r.piva || r.nome)) : [];
   if (typeof st.registroRiepiloghi !== 'object' || st.registroRiepiloghi === null || Array.isArray(st.registroRiepiloghi)) st.registroRiepiloghi = {};
   for (const k of ['pagamentiCorrispettivi', 'cassaIniziale', 'versamentiFatture']) if (typeof st[k] !== 'object' || st[k] === null || Array.isArray(st[k])) st[k] = {};
@@ -429,8 +431,18 @@ $('form-settings').addEventListener('submit', (e) => {
 // ---------------------------------------------------------------------------
 // Navigazione
 // ---------------------------------------------------------------------------
-const TAB_ON = 'tab-btn whitespace-nowrap px-3.5 py-2.5 text-xs sm:text-sm font-semibold rounded-t-xl border-b-2 border-amber-400 text-amber-400 bg-slate-800/60 transition';
-const TAB_OFF = 'tab-btn whitespace-nowrap px-3.5 py-2.5 text-xs sm:text-sm font-medium rounded-t-xl border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition';
+const TAB_BASE = 'tab-btn whitespace-nowrap lg:whitespace-normal lg:w-full text-left px-3.5 py-2.5 lg:py-2 text-xs sm:text-sm lg:text-[13px] lg:leading-snug rounded-t-xl lg:rounded-none lg:rounded-l-lg border-b-2 lg:border-b-0 transition ';
+// la sezione aperta: gialla; in verticale è una freccia che punta ai riquadri
+const TAB_ON = TAB_BASE + 'tab-freccia font-semibold border-amber-400 text-amber-400 bg-slate-800/60 lg:bg-amber-400 lg:text-slate-950';
+const TAB_OFF = TAB_BASE + 'font-medium border-transparent text-slate-400 hover:text-slate-200 lg:hover:bg-slate-800/60';
+/* la colonna delle sezioni sta sotto l'intestazione quando questa resta fissa in alto */
+function misuraIntestazione() {
+  const h = document.querySelector('header');
+  document.documentElement.style.setProperty('--hdr-h', (getComputedStyle(h).position === 'sticky' ? h.offsetHeight : 0) + 'px');
+}
+misuraIntestazione();
+new ResizeObserver(misuraIntestazione).observe(document.querySelector('header'));
+window.addEventListener('resize', misuraIntestazione);
 
 function switchTab(name) {
   document.querySelectorAll('.tab-content').forEach((el) => el.classList.add('hidden'));
@@ -449,6 +461,9 @@ document.addEventListener('click', (e) => {
   if (t) { switchTab(t.dataset.tab); return; }
   const a = e.target.closest('[data-action]');
   if (!a) return;
+  if (a.dataset.action === 'desc-salva') { salvaDescrizione($('desc-testo').value); return; }
+  if (a.dataset.action === 'desc-annulla') { chiudi($('desc-modal')); return; }
+  if (a.dataset.action === 'desc-ripristina') { salvaDescrizione(null); return; }
   const id = +a.dataset.id;
   switch (a.dataset.action) {
     case 'demo': askResetToDemo(); break;
@@ -2501,8 +2516,74 @@ if (DESKTOP && window.gestionale.onMenu) {
     else if (cmd === 'importa') importDataJSON();
     else if (cmd === 'impostazioni') openSettings();
     else if (cmd === 'stampa') window.print();
+    else if (cmd === 'modifica-descrizione') apriModificaDescrizione();
+    else if (cmd === 'ripristina-descrizione') ripristinaDescrizione();
   });
 }
+
+// ---------------------------------------------------------------------------
+// Descrizioni dei riquadri modificabili (tasto destro → Modifica)
+// ---------------------------------------------------------------------------
+/* Si può cambiare il testo descrittivo di un riquadro, non le cifre né le tabelle.
+   La modifica è legata alla sezione e al testo originale senza le cifre: così resta
+   valida quando cambiano anno e importi, e sparisce da sola se l'app cambia la frase. */
+const descNorm = (t) => t.replace(/\s+/g, ' ').trim().replace(/[\d.,]*\d[\d.,]*/g, '#');
+function descEditabile(el) {
+  const p = el && el.closest ? el.closest('p') : null;
+  if (!p || !p.closest('.tab-content') || p.closest('table, form, button, label, a')) return null;
+  if (/font-extrabold|text-2xl|text-xl|text-lg/.test(p.className) || p.querySelector('input, select, textarea, button')) return null;
+  return (p.dataset.descMod || p.textContent.trim()) ? p : null;
+}
+const chiaveDesc = (p, testo) => p.closest('.tab-content').id + '|' + descNorm(testo);
+function applicaDescrizioni() {
+  const d = appState.descrizioni || {};
+  if (!Object.keys(d).length && !document.querySelector('[data-desc-mod]')) return;
+  document.querySelectorAll('.tab-content p').forEach((p) => {
+    if (p.dataset.descMod) {
+      const k = chiaveDesc(p, p.dataset.descOrig);
+      if (d[k] != null && p.textContent === d[k]) return;          // già a posto
+      if (d[k] != null && p.dataset.descMesso === p.textContent) { p.textContent = p.dataset.descMesso = d[k]; return; }   // testo appena cambiato
+      if (p.dataset.descMesso === p.textContent) p.innerHTML = p.dataset.descHtml;   // modifica tolta: torna l'originale
+      delete p.dataset.descMod; delete p.dataset.descOrig; delete p.dataset.descHtml; delete p.dataset.descMesso;   // oppure l'app ha riscritto il testo
+    }
+    if (!descEditabile(p)) return;
+    const nuovo = d[chiaveDesc(p, p.textContent)];
+    if (nuovo == null) return;
+    p.dataset.descOrig = p.textContent; p.dataset.descHtml = p.innerHTML; p.dataset.descMod = '1';
+    p.textContent = p.dataset.descMesso = nuovo;
+  });
+}
+let descInCorso = null;       // paragrafo su cui si è fatto clic col tasto destro
+let descAttesa = false;
+new MutationObserver(() => {
+  if (descAttesa) return;
+  descAttesa = true;
+  queueMicrotask(() => { descAttesa = false; applicaDescrizioni(); });
+}).observe(document.querySelector('main'), { childList: true, subtree: true, characterData: true });
+document.addEventListener('contextmenu', (e) => {
+  descInCorso = e.defaultPrevented ? null : descEditabile(e.target);
+  // il menu lo disegna l'app desktop: deve sapere se aggiungere «Modifica»
+  if (DESKTOP && window.gestionale.menuDescrizione) window.gestionale.menuDescrizione(!descInCorso ? 0 : descInCorso.dataset.descMod ? 2 : 1);
+});
+function apriModificaDescrizione() {
+  if (!descInCorso || !descInCorso.isConnected) return;
+  $('desc-testo').value = descInCorso.textContent.replace(/[ \t]+/g, ' ').trim();
+  $('desc-ripristina').classList.toggle('hidden', !descInCorso.dataset.descMod);
+  apri($('desc-modal'));
+  $('desc-testo').focus();
+}
+function salvaDescrizione(testo) {
+  const p = descInCorso;
+  chiudi($('desc-modal'));
+  if (!p || !p.isConnected) return;
+  const k = chiaveDesc(p, p.dataset.descMod ? p.dataset.descOrig : p.textContent);
+  appState.descrizioni = { ...(appState.descrizioni || {}) };
+  if (testo == null || !testo.trim()) delete appState.descrizioni[k]; else appState.descrizioni[k] = testo.trim();
+  saveState();
+  applicaDescrizioni();
+  renderAll();               // i testi originali con anno e nomi si ridisegnano
+}
+const ripristinaDescrizione = () => { if (descInCorso && descInCorso.dataset.descMod) salvaDescrizione(null); };
 
 // ---------------------------------------------------------------------------
 // Ricerca nelle tabelle

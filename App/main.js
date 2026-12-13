@@ -62,6 +62,9 @@ function copiaDelGiorno() {
 }
 
 ipcMain.on('dati:leggi', (e) => { e.returnValue = leggiDati(); });
+// tasto destro su una descrizione di un riquadro: la pagina lo dice prima che si apra il menu
+let descCliccata = 0;
+ipcMain.on('menu:descrizione', (e, stato) => { descCliccata = +stato || 0; e.returnValue = true; });
 ipcMain.on('dati:scrivi', (e, json) => {
   try { scriviDati(String(json)); e.returnValue = true; }
   catch (err) { e.returnValue = false; dialog.showErrorBox(TITOLO, 'Salvataggio non riuscito:\n' + err.message); }
@@ -282,6 +285,12 @@ function createWindow() {
       { type: 'separator' },
       { label: 'Seleziona tutto', role: 'selectAll', accelerator: 'CommandOrControl+A' },
     ];
+    if (!p.isEditable && descCliccata) {
+      voci.unshift({ type: 'separator' });
+      if (descCliccata === 2) voci.unshift({ label: 'Torna al testo originale', click: () => win.webContents.send('menu', 'ripristina-descrizione') });
+      voci.unshift({ label: 'Modifica', click: () => win.webContents.send('menu', 'modifica-descrizione') });
+    }
+    descCliccata = 0;
     Menu.buildFromTemplate(voci).popup({ window: win });
   });
 

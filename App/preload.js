@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld('gestionale', {
   apriAllegato:  (rel)          => ipcRenderer.invoke('allegato:apri', rel),
   leggiAllegato: (rel)          => ipcRenderer.invoke('allegato:leggi', rel),
 
+  // tasto destro su una descrizione: 0 no, 1 modificabile, 2 già modificata (il menu aggiunge le sue voci)
+  menuDescrizione: (stato) => ipcRenderer.sendSync('menu:descrizione', stato),
+
   onMenu: (cb) => {
     const h = (_e, cmd) => cb(cmd);
     ipcRenderer.on('menu', h);

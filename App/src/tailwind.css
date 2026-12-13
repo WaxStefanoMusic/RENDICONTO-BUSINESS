@@ -20,7 +20,7 @@
 @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 
 @media print {
-  header, footer, form, .no-print, [data-action] { display: none !important; }
+  header, footer, form, aside, .no-print, [data-action] { display: none !important; }
   body { background: #fff; }
   .tab-content.hidden { display: none !important; }
 }
@@ -30,3 +30,12 @@
 
 /* in una finestra bassa (portatile con scala alta) l'intestazione non resta fissa */
 @media (max-height: 640px) { header.lg\:sticky { position: static; } }
+
+/* sezioni in verticale (schermi larghi): la colonna resta ferma sotto l'intestazione
+   mentre la pagina scorre; la sezione aperta è una freccia gialla che punta ai riquadri */
+@media (min-width: 64rem) {
+  #tabs-lato { position: sticky; top: var(--hdr-h, 0px); height: calc(100vh - var(--hdr-h, 0px)); }
+  .tab-freccia { clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%); padding-right: 1.5rem; }
+}
+/* descrizione di un riquadro cambiata a mano */
+[data-desc-mod] { white-space: pre-line; }

@@ -85,6 +85,7 @@ const STATO_VUOTO = () => ({
   inail: {},                   // anno -> premio INAIL annuo dei soci { s1, s2 }
   fiscale: {},                 // anno -> { s1/s2: { detr, irpef, inps, com }, irap }: altre detrazioni IRPEF e acconti versati nell'anno
   impostazioni: IMPOSTAZIONI_BASE(),
+  strategia: { rinviate: [] }, // tab Strategia Fiscale: id delle fatture emesse per lavori dell'anno dopo (solo per il confronto)
   descrizioni: {},             // descrizioni dei riquadri cambiate a mano: 'tab|testo originale senza cifre' -> nuovo testo, con le cifre come segnaposto
   entrate: [],                 // tipo 'Fattura' → Fatture emesse, 'Corrispettivi' → Corrispettivi
   acquisti: [],                // sezione 'fornitori' → Fatture ricevute, 'estero' → Autofatture/Fatture estere, 'spese' → Abbonamenti/Acquisti/Spese, 'polizze' → Polizze/Assicurazioni
@@ -164,6 +165,7 @@ function normalizza(s) {
   st.entrate = (Array.isArray(st.entrate) ? st.entrate : []).map((e) => (e.tipo === 'Fattura' && e.nc == null && (/^nota di credito/i.test(e.desc || '') || +e.totale < 0) ? { ...e, nc: true } : e));
   st.acquisti = (Array.isArray(st.acquisti) ? st.acquisti : []).map((a) => ({ ...a, sezione: sezioneDi(a) }));
   st.parcelle = Array.isArray(st.parcelle) ? st.parcelle : [];
+  st.strategia = { rinviate: Array.isArray(st.strategia?.rinviate) ? st.strategia.rinviate : [] };
   if (typeof st.descrizioni !== 'object' || st.descrizioni === null || Array.isArray(st.descrizioni)) st.descrizioni = {};
   st.regole = Array.isArray(st.regole) ? st.regole.filter((r) => r && r.dest && (r.piva || r.nome)) : [];
   if (typeof st.registroRiepiloghi !== 'object' || st.registroRiepiloghi === null || Array.isArray(st.registroRiepiloghi)) st.registroRiepiloghi = {};
@@ -1792,6 +1794,8 @@ function renderTesti() {
 let profonditaCalcolo = 0;
 const ivaQ4Anno = {};   // IVA dovuta per il 4° trimestre di ogni anno (base dell'acconto di dicembre)
 const versamentiAnno = {};
+const risultatiAnno = {};     // anno -> cifre principali dell'ultimo calcolo (per il tab Strategia Fiscale)
+let scenarioRinvio = null;     // { anno, importo }: calcolo di prova con ricavi rinviati all'anno dopo
 const rinviatiAnno = {};      // anno -> ricavi fatturati che il bilancio di quell'anno rinvia al successivo
 const annoConDati = (a) => Object.keys(appState.fiscale[a] || {}).length > 0 ||
   appState.entrate.some((x) => annoDi(x.data) === a) || appState.acquisti.some((x) => annoDi(x.data) === a);
@@ -1804,6 +1808,16 @@ function renderAll() {
     profonditaCalcolo++;
     appState.anno = anno - 1;
     try { renderAll(); precedente = versamentiAnno[anno - 1]; } finally { appState.anno = anno; profonditaCalcolo--; }
+  }
+  /* Strategia fiscale: prima un calcolo di prova con le fatture spuntate tolte dai
+     ricavi dell'anno, poi il calcolo vero, che riscrive tutta la pagina */
+  let provaRinvio = null;
+  if (!profonditaCalcolo && !scenarioRinvio) {
+    const importo = fattureRinviateStrategia(anno).imponibile;
+    if (importo > 0 && strategiaPossibile(anno)) {
+      scenarioRinvio = { anno, importo };
+      try { renderAll(); provaRinvio = risultatiAnno[anno]; } finally { scenarioRinvio = null; }
+    }
   }
   const s = imp();
   renderTesti();
@@ -2071,7 +2085,8 @@ function renderAll() {
      consegnata quest'anno. Il commercialista li ha tolti dai ricavi di bilancio
      dell'anno prima, quindi sono ricavi di quest'anno (art. 109 TUIR). */
   const ricaviRinviati = (precedente && rinviatiAnno[anno - 1]) || 0;
-  const ricaviAnno = cent(totRicaviImp + ricaviRinviati);
+  const rinvioStrategia = scenarioRinvio && scenarioRinvio.anno === anno ? scenarioRinvio.importo : 0;
+  const ricaviAnno = cent(totRicaviImp + ricaviRinviati - rinvioStrategia);
   const risultatoConti = cent(ricaviAnno - totCostiDeducibili);
   /* Scritture di chiusura (contabilità ordinaria): magazzino, ricavi di competenza,
      ammortamenti, altri costi e variazioni fiscali del commercialista. Portano
@@ -2528,12 +2543,108 @@ function renderAll() {
     irpefAdd: cent(irpefS1 + addS1 + irpefS2 + addS2),   // la parte di imposte del carico; il resto è INPS
     irap: irapSocieta,
   });
+  risultatiAnno[anno] = { ricavi: ricaviAnno, costi: costiReali, reddito: risultato, irap: impSocieta, irpefAdd: cent(irpefS1 + addS1 + irpefS2 + addS2),
+    carico: caricoSoci, netto: utileNettoSoci, pagamenti: pagamentiAnno[anno] || [] };
   disegnaAvvisiPolizze();
   disegnaBanca();
   disegnaPrelieviSoci();
+  if (!profonditaCalcolo && !scenarioRinvio) disegnaStrategia(provaRinvio);
   ordinaPerData();
   applicaRicerche();
 }
+
+/* ---------------------------------------------------------------------------
+   Strategia fiscale: fatture emesse nell'anno per lavori dell'anno dopo.
+   Il ricavo segue la consegna (art. 109 TUIR), l'IVA resta nell'anno della fattura. */
+const strategiaPossibile = (anno) => {   // con il bilancio o la dichiarazione dell'anno i ricavi sono già decisi
+  const f = fiscaleAnno(anno), v = (x) => x !== '' && x != null;
+  return !v(f.chiusura?.ricavi) && !v(f.soc?.reddito);
+};
+function fattureRinviateStrategia(anno) {
+  const ids = new Set(appState.strategia.rinviate);
+  const lista = appState.entrate.filter((x) => x.tipo === 'Fattura' && !x.nc && annoDi(x.data) === anno && ids.has(x.id));
+  let imponibile = 0, iva = 0;
+  for (const x of lista) { const b = calcEntrataBreakdown(x); imponibile += b.imponibile; iva += b.iva; }
+  return { lista, imponibile: cent(imponibile), iva: cent(iva) };
+}
+
+function disegnaStrategia(prova) {
+  const anno = appState.anno, dopo = anno + 1, base = risultatiAnno[anno], scelte = fattureRinviateStrategia(anno);
+  const ids = new Set(appState.strategia.rinviate);
+  const fatture = appState.entrate.filter((x) => x.tipo === 'Fattura' && !x.nc && annoDi(x.data) === anno).sort((a, b) => b.data.localeCompare(a.data));
+  $('tbody-strategia').innerHTML = fatture.map((x) => { const b = calcEntrataBreakdown(x);
+    return `<tr class="hover:bg-slate-50/80 ${ids.has(x.id) ? 'bg-amber-50/60' : ''}">
+      <td class="py-2.5 px-4"><input type="checkbox" data-strategia-id="${x.id}" ${ids.has(x.id) ? 'checked' : ''} class="w-4 h-4 accent-amber-500" aria-label="Rinvia all'anno dopo"></td>
+      <td class="py-2.5 px-4 whitespace-nowrap text-slate-600">${fmtData(x.data)}</td>
+      <td class="py-2.5 px-4 min-w-[240px] text-slate-900">${esc(x.desc || '')}</td>
+      <td class="py-2.5 px-4 text-right whitespace-nowrap font-semibold">${fmtEuro(b.imponibile)}</td>
+      <td class="py-2.5 px-4 text-right whitespace-nowrap text-slate-600">${fmtEuro(b.iva)}</td></tr>`; }).join('') ||
+    `<tr><td colspan="5" class="py-8 text-center text-slate-400 text-xs">Nessuna fattura emessa nel ${anno}.</td></tr>`;
+
+  const avviso = (testo) => `<div class="bg-white p-5 rounded-2xl border border-dashed border-slate-300 text-sm text-slate-600">${testo}</div>`;
+  if (!strategiaPossibile(anno)) { $('strategia-prospetti').innerHTML = avviso(`Per il ${anno} hai già inserito i ricavi del bilancio o il reddito dichiarato: i ricavi dell'anno sono quelli, e il confronto non serve più.`); return; }
+  if (!scelte.lista.length || !prova || !base) { $('strategia-prospetti').innerHTML = avviso(`Nessuna fattura spuntata. Spunta qui sotto le fatture del ${anno} per lavori che farai nel ${dopo}: compaiono i prospetti.`); return; }
+
+  const diff = (a, b) => { const d = cent(b - a); return Math.abs(d) < 0.005 ? '–' : (d < 0 ? '− ' : '+ ') + fmtEuro(Math.abs(d)); };
+  const tabella = (titolo, sotto, righe, c1, c2) => `<div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+    <div class="p-5 border-b border-slate-200"><h3 class="text-base font-bold text-slate-900">${titolo}</h3><p class="text-xs text-slate-500">${sotto}</p></div>
+    <div class="overflow-x-auto"><table class="w-full text-left border-collapse">
+      <thead><tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+        <th class="py-3 px-4"></th><th class="py-3 px-4 text-right">${c1}</th><th class="py-3 px-4 text-right">${c2}</th><th class="py-3 px-4 text-right">Differenza</th></tr></thead>
+      <tbody class="divide-y divide-slate-100 text-xs sm:text-sm">${righe.map(([nome, a, b, forte]) => `<tr class="${forte ? 'bg-slate-50 font-bold text-slate-900' : 'text-slate-700'}">
+        <td class="py-2.5 px-4">${nome}</td><td class="py-2.5 px-4 text-right whitespace-nowrap">${fmtEuro(a)}</td>
+        <td class="py-2.5 px-4 text-right whitespace-nowrap">${fmtEuro(b)}</td>
+        <td class="py-2.5 px-4 text-right whitespace-nowrap ${cent(b - a) < 0 ? 'text-emerald-700' : ''}">${diff(a, b)}</td></tr>`).join('')}</tbody>
+    </table></div></div>`;
+  const c1 = `Tutte nel ${anno}`, c2 = `Spuntate nel ${dopo}`;
+  const tasse = (r) => cent(r.carico + r.irap);
+  const p1 = tabella(`Il ${anno}: tasse sul reddito dell'anno`, `Stima dell'app sui dati di oggi. Imposte e INPS sono quelle calcolate sul reddito del ${anno}, senza gli acconti del ${dopo}.`, [
+    ['Ricavi imponibili', base.ricavi, prova.ricavi], ['Costi', base.costi, prova.costi], ['Reddito fiscale della società', base.reddito, prova.reddito],
+    ['IRPEF e addizionali dei soci', base.irpefAdd, prova.irpefAdd], ['INPS dei soci (fisso e sul reddito)', cent(base.carico - base.irpefAdd), cent(prova.carico - prova.irpefAdd)],
+    ['IRAP della società', base.irap, prova.irap], [`Totale imposte e INPS sul ${anno}`, tasse(base), tasse(prova), true], ['Utile netto dei soci', base.netto, prova.netto],
+  ], c1, c2);
+
+  // F24 che escono dal conto nell'anno dopo (IVA esclusa), per data e voce
+  const delDopo = (r) => r.pagamenti.filter((p) => p.voce !== 'IVA' && p.data.getFullYear() === dopo);
+  const chiavi = new Map();
+  for (const [k, r] of [[0, base], [1, prova]]) for (const p of delDopo(r)) {
+    const acconto = new RegExp(`acconto ${dopo}`).test(p.rif || ''), nome = /rata/.test(p.rif || '') ? `INPS fisso, ${p.rif}` : p.rif || p.voce;
+    const id = +p.data + '|' + nome;
+    if (!chiavi.has(id)) chiavi.set(id, { data: p.data, nome, acconto, v: [0, 0] });
+    chiavi.get(id).v[k] += p.importo;
+  }
+  const scad = [...chiavi.values()].sort((a, b) => a.data - b.data || a.acconto - b.acconto || a.nome.localeCompare(b.nome));
+  const giorno = (d) => d.toLocaleDateString('it-IT', { day: 'numeric', month: 'long' });
+  const tot = (k, soloAcc) => cent(scad.filter((x) => !soloAcc || x.acconto).reduce((t, x) => t + x.v[k], 0));
+  const p2 = tabella(`Il ${dopo}: F24 da pagare`, `Versamenti che nascono dai conti del ${anno}, per soci e società insieme. IVA, INAIL e INPS fisso del ${dopo} non ci sono: oggi non si conoscono.`, [
+    ...scad.map((x) => [`<span class="inline-block w-28 text-slate-500">${giorno(x.data)}</span>${esc(x.nome)}`, cent(x.v[0]), cent(x.v[1])]),
+    [`Totale F24 nel ${dopo}`, tot(0), tot(1), true], [`di cui acconti ${dopo} (si scalano dalle tasse del ${dopo})`, tot(0, true), tot(1, true)],
+  ], c1, c2);
+
+  const n = scelte.lista.length;
+  const p3 = `<div class="bg-white p-5 rounded-2xl border border-amber-200 shadow-xs">
+    <h3 class="text-base font-bold text-slate-900">Cosa passa al ${dopo}</h3>
+    <div class="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div><p class="text-[11px] font-bold uppercase text-slate-500">Ricavi rinviati al ${dopo}</p><p class="text-xl font-extrabold text-slate-900">${fmtEuro(scelte.imponibile)}</p><p class="text-xs text-slate-500">${n === 1 ? '1 fattura' : n + ' fatture'}, senza IVA</p></div>
+      <div><p class="text-[11px] font-bold uppercase text-slate-500">IVA che resta nel ${anno}</p><p class="text-xl font-extrabold text-slate-900">${fmtEuro(scelte.iva)}</p><p class="text-xs text-slate-500">Nel ${dopo} non si paga di nuovo</p></div>
+      <div><p class="text-[11px] font-bold uppercase text-slate-500">Tasse in meno sul ${anno}</p><p class="text-xl font-extrabold text-emerald-700">${fmtEuro(cent(tasse(base) - tasse(prova)))}</p><p class="text-xs text-slate-500">Non sono cancellate: vedi sotto</p></div>
+    </div>
+    <ul class="mt-4 space-y-1 text-xs text-slate-600 list-disc pl-5">
+      <li>Nel ${dopo} questi ricavi si sommano a quelli dell'anno, insieme alle fatture dei fornitori per la stessa merce: paghi sul guadagno del lavoro, non sull'intero incasso.</li>
+      <li>Le tasse su quel guadagno arrivano con il saldo ${dopo}, a giugno ${dopo + 1}.</li>
+      <li>Tieni le conferme d'ordine e i documenti di consegna dei fornitori: mostrano che la merce è arrivata nel ${dopo}.</li>
+      <li>Quando inserirai i ricavi del bilancio ${anno} nel tab «Imposte Società», tutta l'app userà quelle cifre e questo confronto si chiuderà.</li>
+    </ul></div>`;
+  $('strategia-prospetti').innerHTML = p3 + p1 + p2;
+}
+document.addEventListener('change', (e) => {
+  const id = e.target.dataset && e.target.dataset.strategiaId;
+  if (!id) return;
+  const r = appState.strategia.rinviate.filter((x) => String(x) !== id);
+  if (e.target.checked) r.push(isNaN(+id) ? id : +id);
+  appState.strategia.rinviate = r;
+  saveState(); renderAll();
+});
 
 // ---------------------------------------------------------------------------
 // Comandi dal menu dell'app desktop
@@ -4631,7 +4742,8 @@ const movBanca = () => appState.banca.movimenti;
    - disposizioni e giroconti: bonifici a favore di un socio (anche senza la
      parola «giroconto»); le ricariche della carta aziendale restano fuori;
    - versamenti: bonifici in entrata ordinati da un socio o «versamento socio».
-   La commissione della banca non è un prelievo: si toglie dall'importo. */
+   La commissione della banca non è un prelievo: si toglie dall'importo,
+   ma solo quando la causale la riporta. */
 function vociPrelieviSoci(anno) {
   const out = [];
   for (const m of movBanca()) {
@@ -4640,16 +4752,15 @@ function vociPrelieviSoci(anno) {
     if (m.c > 0) {
       // il socio deve essere chi ordina il bonifico: il suo nome compare anche nella ragione sociale di chi lo riceve
       const ord = /(?:\bORD:|O\/C:)\s*(.{0,60})/.exec(t);
-      if (/VERSAMENTO SOCI/.test(t) || (ord && nomiSoci().some((n) => ord[1].startsWith(n)))) out.push({ m, tipo: 'versamento', comm: 0, netto: m.c, presunta: false });
+      if (/VERSAMENTO SOCI/.test(t) || (ord && nomiSoci().some((n) => ord[1].startsWith(n)))) out.push({ m, tipo: 'versamento', comm: 0, netto: m.c });
       continue;
     }
     if (categoriaBanca(m) !== 'soci') continue;
     const sportello = /PRELEVAMENTO/.test(t);
     const scritta = /APPLICAZIONE DI\s+([\d.]+,\d{2})\s+EURO DI COMMISSIONE/.exec(t);
-    let comm = scritta ? Math.round(parseFloat(scritta[1].replace(/\./g, '').replace(',', '.')) * 100) : 0, presunta = false;
-    // allo sportello la commissione è di 5 €: un importo che finisce per 5 su una cifra tonda la contiene
-    if (!scritta && sportello && -m.c % 5000 === 500) { comm = 500; presunta = true; }
-    out.push({ m, tipo: sportello || /PRELIEV/.test(t) ? 'prelievo' : 'giroconto', comm, netto: -m.c - comm, presunta });
+    // la commissione si toglie solo se la causale la riporta: altrimenti non c'è, o è un movimento a parte
+    const comm = scritta ? Math.round(parseFloat(scritta[1].replace(/\./g, '').replace(',', '.')) * 100) : 0;
+    out.push({ m, tipo: sportello || /PRELIEV/.test(t) ? 'prelievo' : 'giroconto', comm, netto: -m.c - comm });
   }
   return out.sort((a, b) => b.m.data.localeCompare(a.m.data));
 }
@@ -4678,7 +4789,7 @@ function disegnaPrelieviSoci() {
         <td class="py-2.5 px-4 whitespace-nowrap text-slate-600">${fmtData(v.m.data)}</td>
         <td class="py-2.5 px-4 min-w-[280px] text-xs leading-snug text-slate-900">${esc(v.m.descrizione)}</td>
         <td class="py-2.5 px-4 text-right whitespace-nowrap text-slate-600">${eu(Math.abs(v.m.c))}</td>
-        <td class="py-2.5 px-4 text-right whitespace-nowrap text-slate-600">${v.comm ? eu(v.comm) + (v.presunta ? '<span class="block text-[10px] text-amber-700">presunta</span>' : '') : ''}</td>
+        <td class="py-2.5 px-4 text-right whitespace-nowrap text-slate-600">${v.comm ? eu(v.comm) : ''}</td>
         <td class="py-2.5 px-4 text-right whitespace-nowrap font-semibold text-slate-900">${segno}${eu(v.netto)}</td></tr>`).join('') ||
         `<tr><td colspan="5" class="py-8 text-center text-slate-400 text-xs">Nessun movimento di questo tipo nel ${anno}.</td></tr>`}</tbody>
       <tfoot><tr class="bg-slate-50 border-t border-slate-200 text-sm font-bold text-slate-900"><td class="py-3 px-4" colspan="4">Totale</td><td class="py-3 px-4 text-right whitespace-nowrap">${segno}${eu(totale)}</td></tr></tfoot>
@@ -4690,7 +4801,7 @@ function disegnaPrelieviSoci() {
   const ultimo = movBanca().map((m) => m.data).sort().pop();
   $('prelievi-regole').innerHTML = `<h3 class="text-base font-bold text-slate-900">Come sono contati</h3>
     <ul class="mt-2 space-y-1 text-xs text-slate-600 list-disc pl-5">
-      <li>Commissioni della banca: non sono soldi presi dal socio, quindi sono tolte dall'importo${comm ? ` (${eu(comm)} nel ${anno})` : ''}. «Presunta» vuol dire che la causale non la riporta, ma l'importo sul conto supera di 5 € una cifra tonda.</li>
+      <li>Commissioni della banca: non sono soldi presi dal socio, quindi sono tolte dall'importo${comm ? ` (${eu(comm)} nel ${anno})` : ''}. Si tolgono solo quando la causale le riporta: dove non sono scritte non ci sono, oppure sono un movimento a parte.</li>
       <li>Ricariche della carta aziendale: non sono contate, anche se la carta è intestata a un socio.</li>
       <li>Movimenti letti fino al ${ultimo ? fmtData(ultimo) : '(nessun estratto caricato)'}: per aggiornarli carica i nuovi estratti nel tab «Estratto Conto Bancario».</li>
     </ul>`;

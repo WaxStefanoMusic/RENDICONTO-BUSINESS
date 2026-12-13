@@ -280,7 +280,8 @@
         <button data-tab="societa" class="tab-btn">15. Imposte Società (IRAP)</button>
         <button data-tab="imposte" class="tab-btn">16. Imposte Soci &amp; INPS</button>
         <button data-tab="prelievi" class="tab-btn">17. Giroconti/Prelievi Soci</button>
-        <button data-tab="guida" class="tab-btn">18. Guida &amp; Adempimenti</button>
+        <button data-tab="strategia" class="tab-btn">18. Strategia Fiscale</button>
+        <button data-tab="guida" class="tab-btn">19. Guida &amp; Adempimenti</button>
       </nav>
     </aside>
 
@@ -1374,6 +1375,32 @@
       <div id="prelievi-riquadri" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4"></div>
       <div id="prelievi-elenchi" class="space-y-6"></div>
       <div id="prelievi-regole" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs"></div>
+    </section>
+
+    <!-- TAB: STRATEGIA FISCALE -->
+    <section id="tab-strategia" class="tab-content hidden space-y-6">
+      <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+        <h2 class="text-lg font-bold text-slate-900">Strategia fiscale: fatture del <span data-anno></span> per lavori dell'anno dopo</h2>
+        <p class="text-xs text-slate-500 mt-1">Una fattura di acconto per merce che consegni l'anno dopo è un ricavo dell'anno dopo. Spunta qui sotto quelle fatture: i prospetti mostrano come cambiano le tasse. È solo un confronto: il resto dell'app non cambia finché non inserisci i ricavi del bilancio.</p>
+      </div>
+      <div id="strategia-prospetti" class="space-y-6"></div>
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        <div class="p-5 border-b border-slate-200">
+          <h3 class="text-base font-bold text-slate-900">Fatture emesse nel <span data-anno></span></h3>
+          <p class="text-xs text-slate-500">Spunta quelle che riguardano lavori dell'anno dopo.</p>
+        </div>
+        <div class="overflow-x-auto max-h-[28rem] overflow-y-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                <th class="py-3 px-4">Rinvia</th><th class="py-3 px-4">Data</th><th class="py-3 px-4">Fattura</th>
+                <th class="py-3 px-4 text-right">Imponibile</th><th class="py-3 px-4 text-right">IVA</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-strategia" class="divide-y divide-slate-100 text-xs sm:text-sm"></tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
     <!-- TAB 9: GUIDA -->

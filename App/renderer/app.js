@@ -263,8 +263,40 @@ function scadenza(anno, mese, giorno) {
 // ---------------------------------------------------------------------------
 // Notifiche e conferme
 // ---------------------------------------------------------------------------
+/* Log: i messaggi di errore dell'app, con data e ora. Restano su questo computer (non nel file dei dati né nei backup). */
+const LOG_CHIAVE = 'gestionale-log';
+let logVoci = [];
+try { const l = JSON.parse(localStorage.getItem(LOG_CHIAVE) || '[]'); if (Array.isArray(l)) logVoci = l; } catch (_) { logVoci = []; }
+function salvaLog() { try { localStorage.setItem(LOG_CHIAVE, JSON.stringify(logVoci)); } catch (_) { /* spazio finito: il log resta solo in memoria */ } aggiornaTastoLog(); }
+function registraLog(msg, dettaglio) {
+  msg = String(msg || '').trim(); dettaglio = String(dettaglio || '').trim();
+  if (!msg) return;
+  const u = logVoci[logVoci.length - 1];
+  if (u && u.m === msg && u.d === dettaglio && Date.now() - new Date(u.t) < 3000) return;   // lo stesso messaggio due volte di fila
+  logVoci.push({ t: new Date().toISOString(), m: msg, d: dettaglio, n: true });
+  if (logVoci.length > 300) logVoci = logVoci.slice(-300);
+  salvaLog();
+}
+function aggiornaTastoLog() {
+  const c = $('log-conta'); if (!c) return;
+  const nuovi = logVoci.filter((v) => v.n).length;
+  c.textContent = nuovi; c.classList.toggle('hidden', !nuovi);
+}
+const testoLog = () => logVoci.slice().reverse().map((v) => `${new Date(v.t).toLocaleString('it-IT')}  ${v.m}${v.d ? '\n    ' + v.d : ''}`).join('\n');
+function disegnaLog() {
+  $('log-elenco').innerHTML = !logVoci.length ? '<p class="text-sm text-slate-500 py-6 text-center">Nessun messaggio di errore.</p>'
+    : logVoci.slice().reverse().map((v) => `<div class="py-2.5">
+      <p class="text-[11px] text-slate-500">${esc(new Date(v.t).toLocaleString('it-IT'))}${v.n ? ' <span class="ml-1 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 font-bold">nuovo</span>' : ''}</p>
+      <p class="text-sm text-slate-900 break-words">${esc(v.m)}</p>${v.d ? `<p class="text-xs text-slate-500 break-all mt-0.5">${esc(v.d)}</p>` : ''}</div>`).join('');
+}
+function apriLog() { disegnaLog(); apri($('log-modal')); if (logVoci.some((v) => v.n)) { for (const v of logVoci) v.n = false; salvaLog(); } }
+window.addEventListener('error', (e) => registraLog('Errore dell\'app: ' + (e.message || 'sconosciuto'), e.filename ? `${String(e.filename).split('/').pop()} riga ${e.lineno}` : ''));
+window.addEventListener('unhandledrejection', (e) => registraLog('Errore dell\'app: ' + ((e.reason && e.reason.message) || e.reason || 'sconosciuto'), e.reason && e.reason.stack ? String(e.reason.stack).split('\n').slice(1, 3).map((x) => x.trim().replace(/\(?file:.*\//, '(')).join(' ') : ''));
+document.addEventListener('DOMContentLoaded', aggiornaTastoLog);
+
 let toastTimer = null;
 function showToast(msg, isError = false, durata = 3500) {
+  if (isError) registraLog(msg);
   const t = $('toast');
   $('toast-icon').textContent = isError ? '!' : '✓';
   $('toast-icon').className = isError ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold';
@@ -526,7 +558,7 @@ async function rileggiSorgenti() {
   const perTipo = {};
   for (const x of daFare) {
     const r = await window.gestionale.leggiSorgente(x.percorso);
-    if (!r || !r.ok) { nonLetti.push(x.nome); continue; }
+    if (!r || !r.ok) { nonLetti.push(x.nome); registraLog('File non letto: ' + x.nome, `${x.percorso} · il file non si apre${r && r.errore ? ': ' + r.errore : ''}`); continue; }
     x.file = new File([new Uint8Array(r.bytes)], x.nome);
     (perTipo[x.tipo] = perTipo[x.tipo] || []).push(x);
   }
@@ -535,8 +567,8 @@ async function rileggiSorgenti() {
   // legge i file col lettore del loro tipo; quelli che il lettore scarta si nominano nel riepilogo
   const letti = async (lettore, lista) => {
     if (!lista.length) return null;
-    try { const r = await lettore.leggiFile(file(lista)); for (const e of r.errori || []) nonLetti.push(e.file); return r; }
-    catch (_) { for (const x of lista) nonLetti.push(x.nome); return null; }
+    try { const r = await lettore.leggiFile(file(lista)); for (const e of r.errori || []) { nonLetti.push(e.file); registraLog('File non letto: ' + e.file, `${(lista.find((q) => q.nome === e.file) || {}).percorso || ''} · ${e.errore || 'formato non riconosciuto'}`); } return r; }
+    catch (err) { for (const x of lista) { nonLetti.push(x.nome); registraLog('File non letto: ' + x.nome, `${x.percorso} · ${err && err.message || err}`); } return null; }
   };
   // finestra di controllo: i file si segnano come letti solo se l'utente registra qualcosa
   const conFinestra = (lista, apriFinestra) => coda.push(async () => {
@@ -599,7 +631,7 @@ async function rileggiSorgenti() {
     try { r = await window.DocumentiFiscali.leggiFile([x.file], genere); } catch (e) { r = { documenti: [], errori: [{ errore: e.message || String(e) }] }; }
     const d = r.documenti[0];
     if (d) { registraDocumentoFiscale(d, x.k, sogg, x.percorso.split(/[\\/]/).slice(-2).join(' / ')); nDoc++; }   // con la cartella: gli elenchi F24 hanno tutti lo stesso nome
-    else { const D = appState.documenti; for (const l of ['dich', 'inventari', 'ricevute', 'nonLetti']) D[l] = D[l].filter((q) => q.k !== x.k); D.nonLetti.push({ k: x.k, sogg, nome: x.nome, errore: (r.errori[0] && r.errori[0].errore) || 'non letto' }); nonLetti.push(x.nome); }
+    else { const D = appState.documenti; for (const l of ['dich', 'inventari', 'ricevute', 'nonLetti']) D[l] = D[l].filter((q) => q.k !== x.k); const perche = (r.errori[0] && r.errori[0].errore) || 'non letto', dove = x.percorso.split(/[\\/]/).slice(-3).join(' / '); D.nonLetti.push({ k: x.k, sogg, nome: dove, errore: perche }); nonLetti.push(dove); registraLog('File non letto: ' + x.nome, `${x.percorso} · ${perche}`); }
     segna([x]);
   }
   if (nDoc || Object.keys(GENERI_DOCUMENTI).some((t) => voci(t).length)) {
@@ -946,6 +978,10 @@ document.addEventListener('click', (e) => {
     case 'demo': askResetToDemo(); break;
     case 'clear': askClearAll(); break;
     case 'export': exportDataJSON(); break;
+    case 'log': apriLog(); break;
+    case 'log-chiudi': chiudi($('log-modal')); break;
+    case 'log-svuota': logVoci = []; salvaLog(); disegnaLog(); break;
+    case 'log-copia': navigator.clipboard.writeText(testoLog()).then(() => showToast('Log copiato: puoi incollarlo dove vuoi.'), () => showToast('Copia non riuscita.', true)); break;
     case 'import': importDataJSON(); break;
     case 'open-settings': openSettings(); break;
     case 'close-settings': chiudi($('settings-modal')); break;

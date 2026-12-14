@@ -89,7 +89,7 @@
     for (const s of p1) { const m = /Periodo d.imposta (20\d\d)/.exec(s); if (m) { anno = +m[1]; break; } }
     if (!anno) { const a = p1.map((s) => /^(?:MODELLO IVA |IRAP |REDDITI )?(20\d\d)$/.exec(s)).find(Boolean); if (a) anno = +a[1] - 1; }   // il modello porta l'anno di presentazione
     if (!anno) throw new Error('non trovo il periodo d\'imposta');
-    if (!Object.keys(righi).length) throw new Error('nessun rigo compilato riconosciuto');
+    if (!Object.keys(righi).length) throw new Error('non trovo i righi compilati: il PDF è fatto in modo diverso dagli altri modelli (forse è una stampa o una scansione)');
     return { tipo: 'dichiarazione', modello, anno, righi };
   }
 

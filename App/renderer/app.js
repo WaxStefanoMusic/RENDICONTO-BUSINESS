@@ -5466,6 +5466,9 @@ async function completaRateXml(tutte = false) {
 const MODI_RIBA = new Set(['MP12']), MODI_SDD = new Set(['MP09', 'MP10', 'MP11', 'MP16', 'MP19', 'MP20', 'MP21']);
 const tipoRata = (m) => MODI_RIBA.has(m) ? 'riba' : MODI_SDD.has(m) ? 'sdd' : 'altro';
 
+/* tabelle e mesi dello scadenziario aperti o chiusi a mano: la scelta resta finché l'app è aperta */
+const scadAperti = {};
+document.addEventListener('toggle', (e) => { const k = e.target.dataset && e.target.dataset.scadK; if (k) scadAperti[k] = e.target.open; }, true);
 function disegnaScadenziari() {
   const anno = appState.anno;
   const ultima = movBanca().map((m) => m.data).sort().pop() || '';
@@ -5511,19 +5514,20 @@ function disegnaScadenziari() {
     : r.s > ultima ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 whitespace-nowrap">Da pagare</span>'
     : '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 whitespace-nowrap">Non trovata sul conto</span>';
   const somma = (l) => cent(l.reduce((t, r) => t + r.i, 0));
-  const colonna = (titolo, lista, conStato) => {
+  const colonna = (titolo, lista, conStato, tab) => {
+    const aperto = (k, base) => `data-scad-k="${esc(k)}" ${(k in scadAperti ? scadAperti[k] : base) ? 'open' : ''}`, kt = `${tab}|${titolo}`;
     if (!lista.length) return `<div class="rounded-xl border border-slate-200 p-4"><p class="text-sm font-bold text-slate-900">${titolo}</p><p class="text-xs text-slate-400 mt-2">Nessuna rata.</p></div>`;
     const aperte = lista.filter((r) => !r.pagata), mesi = new Map();
     for (const r of lista) { const k = annoDi(r.s) > anno ? 'dopo' : r.s.slice(0, 7); if (!mesi.has(k)) mesi.set(k, []); mesi.get(k).push(r); }
-    return `<div class="rounded-xl border border-slate-200 p-4">
-      <div class="flex justify-between items-baseline gap-3"><p class="text-sm font-bold text-slate-900">${titolo}</p><p class="text-sm font-extrabold text-slate-900 whitespace-nowrap">${fmtEuro(somma(lista))}</p></div>
+    return `<details ${aperto(kt, true)} class="rounded-xl border border-slate-200 p-4">
+      <summary class="flex justify-between items-baseline gap-3 cursor-pointer"><span class="text-sm font-bold text-slate-900">${titolo}</span><span class="text-sm font-extrabold text-slate-900 whitespace-nowrap">${fmtEuro(somma(lista))}</span></summary>
       ${conStato ? `<p class="text-xs text-slate-500">${lista.length === 1 ? '1 rata' : lista.length + ' rate'}, di cui ancora da addebitare ${fmtEuro(somma(aperte))}</p>` : `<p class="text-xs text-slate-500">${lista.length === 1 ? '1 rata' : lista.length + ' rate'}</p>`}
       <div class="mt-2 space-y-1">${[...mesi].map(([k, l]) => { const da = l.filter((r) => !r.pagata);
-        return `<details ${conStato && da.length ? 'open' : ''} class="border-t border-slate-100 pt-1">
+        return `<details ${aperto(`${kt}|${anno}|${k}`, conStato && da.length > 0)} class="border-t border-slate-100 pt-1">
           <summary class="flex justify-between gap-3 text-xs font-semibold text-slate-800 cursor-pointer py-1"><span class="${k === 'dopo' ? '' : 'capitalize'}">${k === 'dopo' ? `Dopo il ${anno}` : MESI_IT[+k.slice(5) - 1] + ' ' + k.slice(0, 4)}</span><span class="whitespace-nowrap">${fmtEuro(somma(l))}</span></summary>
           <div class="divide-y divide-slate-100">${l.map((r) => `<div class="flex items-center justify-between gap-2 py-1.5 text-xs">
             <span class="text-slate-600 min-w-0"><span class="inline-block w-20 text-slate-500">${fmtData(r.s)}</span>${esc(r.doc.desc || '')}${r.di > 1 ? ` <span class="text-slate-400">(rata ${r.n} di ${r.di})</span>` : ''}${conStato ? '' : ` <span class="text-slate-400">· ${esc(MODALITA_PAGAMENTO[r.m] || r.m || 'pagamento')}</span>`}</span>
-            <span class="flex items-center gap-2 shrink-0">${stato(r)}<span class="font-semibold text-slate-900 whitespace-nowrap">${fmtEuro(r.i)}</span></span></div>`).join('')}</div></details>`; }).join('')}</div></div>`;
+            <span class="flex items-center gap-2 shrink-0">${stato(r)}<span class="font-semibold text-slate-900 whitespace-nowrap">${fmtEuro(r.i)}</span></span></div>`).join('')}</div></details>`; }).join('')}</div></details>`;
   };
   for (const tab of ['fornitori', 'acquisti', 'polizze', 'commercialista']) {
     const el = $('scad-' + tab), conXml = docs.some((d) => d.tab === tab);
@@ -5534,8 +5538,8 @@ function disegnaScadenziari() {
     el.innerHTML = `<h3 class="text-base font-bold text-slate-900">Scadenziario ${anno}</h3>
       <p class="text-xs text-slate-500">Rate scritte nelle fatture elettroniche, per data di scadenza. «Addebitata» vuol dire che sul conto c'è un addebito dello stesso importo vicino alla scadenza${ultima ? ` (movimenti letti fino al ${fmtData(ultima)})` : ''}.</p>` +
       (!mie.length ? `<p class="text-xs text-slate-400 mt-3">${conXml ? `Nessuna rata in scadenza nel ${anno}.` : 'Nessuna rata: in questo tab non ci sono fatture elettroniche con le scadenze di pagamento.'}</p>`
-        : `<div class="mt-3 grid grid-cols-1 xl:grid-cols-2 gap-4">${colonna('RiBa', mie.filter((r) => r.tipo === 'riba'), true)}${colonna('SDD', mie.filter((r) => r.tipo === 'sdd'), true)}</div>` +
-          (altro.length ? `<div class="mt-4">${colonna('Altri pagamenti (bonifico, carta, contanti, assegno)', altro, false)}</div>` : ''));
+        : `<div class="mt-3 grid grid-cols-1 xl:grid-cols-2 gap-4">${colonna('RiBa', mie.filter((r) => r.tipo === 'riba'), true, tab)}${colonna('SDD', mie.filter((r) => r.tipo === 'sdd'), true, tab)}</div>` +
+          (altro.length ? `<div class="mt-4">${colonna('Altri pagamenti (bonifico, carta, contanti, assegno)', altro, false, tab)}</div>` : ''));
   }
 }
 

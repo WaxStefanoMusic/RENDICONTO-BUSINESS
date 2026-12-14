@@ -3003,6 +3003,17 @@ function renderAll() {
     (dedApplicata > 0 ? `. Comprende i ${fmtEuro(dedApplicata)} del 10% dell'IRAP: abbassano le tasse ma non sono una spesa.` : '');
   $('kpi-netto').textContent = fmtEuro(utileNettoSoci); colore('kpi-netto', utileNettoSoci, 'text-emerald-500');
   $('kpi-netto-pct').textContent = risultato > 0 ? `${new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(utileNettoSoci / risultato * 100)}% dell'utile lordo/reddito fiscale` : '';
+  { // giroconti e prelievi dei soci dell'anno (come nel tab «Giroconti/Prelievi Soci») e quello che resta dell'utile netto
+    const vp = vociPrelieviSoci(appState.anno), presi = cent(vp.reduce((t, v) => t + (v.tipo === 'versamento' ? -v.netto : v.netto), 0) / 100);
+    const pct = (x) => utileNettoSoci > 0 ? `${new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(x / utileNettoSoci * 100)}% dell'utile netto soci` : '';
+    const ultimo = movBanca().map((m) => m.data).filter((d) => annoDi(d) === appState.anno).sort().pop();
+    $('kpi-prelievi').textContent = fmtEuro(presi);
+    $('kpi-prelievi-pct').textContent = pct(presi);
+    $('kpi-prelievi-sub').textContent = `Prelevamenti + giroconti − versamenti (${vp.length === 1 ? '1 movimento' : vp.length + ' movimenti'})` + (ultimo ? `, movimenti letti fino al ${fmtData(ultimo)}.` : ': nessun movimento del conto in questo anno.');
+    const resta = cent(utileNettoSoci - presi);
+    $('kpi-rimanente').textContent = fmtEuro(resta); colore('kpi-rimanente', resta, 'text-emerald-500');
+    $('kpi-rimanente-pct').textContent = pct(resta);
+  }
 
   const maxVal = Math.max(totRicaviLordi, 1);
   $('bars').innerHTML =

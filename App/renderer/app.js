@@ -2600,7 +2600,7 @@ function disegnaStrategia(prova) {
     </table></div></div>`;
   const c1 = `Tutte nel ${anno}`, c2 = `Spuntate nel ${dopo}`;
   const tasse = (r) => cent(r.carico + r.irap);
-  const p1 = tabella(`Il ${anno}: tasse sul reddito dell'anno`, `Stima dell'app sui dati di oggi. Imposte e INPS sono quelle calcolate sul reddito del ${anno}, senza gli acconti del ${dopo}.`, [
+  const p1 = tabella(`Imposte Anno ${anno}`, `Stima dell'app sui dati di oggi. Imposte e INPS sono quelle calcolate sul reddito del ${anno}, senza gli acconti del ${dopo}.`, [
     ['Ricavi imponibili', base.ricavi, prova.ricavi], ['Costi', base.costi, prova.costi], ['Reddito fiscale della società', base.reddito, prova.reddito],
     ['IRPEF e addizionali dei soci', base.irpefAdd, prova.irpefAdd], ['INPS dei soci (fisso e sul reddito)', cent(base.carico - base.irpefAdd), cent(prova.carico - prova.irpefAdd)],
     ['IRAP della società', base.irap, prova.irap], [`Totale imposte e INPS sul ${anno}`, tasse(base), tasse(prova), true], ['Utile netto dei soci', base.netto, prova.netto],
@@ -2618,7 +2618,7 @@ function disegnaStrategia(prova) {
   const scad = [...chiavi.values()].sort((a, b) => a.data - b.data || a.acconto - b.acconto || a.nome.localeCompare(b.nome));
   const giorno = (d) => d.toLocaleDateString('it-IT', { day: 'numeric', month: 'long' });
   const tot = (k, soloAcc) => cent(scad.filter((x) => !soloAcc || x.acconto).reduce((t, x) => t + x.v[k], 0));
-  const p2 = tabella(`Il ${dopo}: F24 da pagare`, `Versamenti che nascono dai conti del ${anno}, per soci e società insieme. IVA, INAIL e INPS fisso del ${dopo} non ci sono: oggi non si conoscono.`, [
+  const p2 = tabella(`F24 da pagare nel ${dopo} per Anno d'Imposta ${anno}`, `Versamenti che nascono dai conti del ${anno}, per soci e società insieme. IVA, INAIL e INPS fisso del ${dopo} non ci sono: oggi non si conoscono.`, [
     ...scad.map((x) => [`<span class="inline-block w-28 text-slate-500">${giorno(x.data)}</span>${esc(x.nome)}`, cent(x.v[0]), cent(x.v[1])]),
     [`Totale F24 nel ${dopo}`, tot(0), tot(1), true], [`di cui acconti ${dopo} (si scalano dalle tasse del ${dopo})`, tot(0, true), tot(1, true)],
   ], c1, c2);

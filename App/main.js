@@ -151,13 +151,13 @@ const EST_DOCUMENTI = new Set(['xml', 'p7m', 'zip', 'pdf', 'xlsx', 'xlsm', 'xls'
 const estDi = (p) => path.extname(p).slice(1).toLowerCase();
 const MAX_FILE = 60 * 1024 * 1024, MAX_ELENCO = 5000;
 const fileElencati = new Set();
-function fileDellaCartella(dir, est, out, livello = 0) {
+function fileDellaCartella(dir, est, out, livello = 0, sotto = true) {
   if (livello > 8 || out.length >= MAX_ELENCO) return;
   let voci = [];
   try { voci = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
   for (const v of voci) {
     const p = path.join(dir, v.name);
-    if (v.isDirectory()) fileDellaCartella(p, est, out, livello + 1);
+    if (v.isDirectory()) { if (sotto) fileDellaCartella(p, est, out, livello + 1); }
     else if (v.isFile() && est.has(estDi(p)) && !v.name.startsWith('~$')) out.push(p);
   }
 }
@@ -175,7 +175,7 @@ ipcMain.handle('cartelle:scansiona', async (_e, cartelle) => {
     if (!dir || !path.isAbsolute(dir) || !fs.existsSync(dir)) { esito.mancanti.push(i); return; }
     const est = new Set(((c && c.est) || []).filter((x) => EST_DOCUMENTI.has(x)));
     const trovati = [];
-    fileDellaCartella(dir, est, trovati);
+    fileDellaCartella(dir, est, trovati, 0, !!(c && c.sotto));
     for (const p of trovati) {
       const h = improntaFile(p);
       if (!h) continue;
@@ -189,9 +189,6 @@ ipcMain.handle('cartelle:leggi', async (_e, p) => {
   if (!fileElencati.has(p)) return { ok: false };
   try { return { ok: true, bytes: fs.readFileSync(p) }; } catch (_) { return { ok: false }; }
 });
-// impronte dei file appena importati dall'utente: alla prossima rilettura si sa che sono già dentro
-ipcMain.handle('cartelle:impronte', async (_e, percorsi) =>
-  (percorsi || []).map((p) => (typeof p === 'string' && path.isAbsolute(p) && EST_DOCUMENTI.has(estDi(p)) ? improntaFile(p) : null)));
 // impronte delle copie tenute dall'app: un file uguale a una copia è già stato importato
 ipcMain.handle('allegati:impronte', async () => {
   const tutti = [];

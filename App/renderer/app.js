@@ -85,7 +85,7 @@ const STATO_VUOTO = () => ({
   inail: {},                   // anno -> premio INAIL annuo dei soci { s1, s2 }
   fiscale: {},                 // anno -> { s1/s2: { detr, irpef, inps, com }, irap }: altre detrazioni IRPEF e acconti versati nell'anno
   impostazioni: IMPOSTAZIONI_BASE(),
-  sorgenti: { cartelle: [], file: {} }, // cartelle da cui arrivano i documenti ({ dir, tipo }) e impronta dei file già letti ('tipo|percorso' -> impronta)
+  sorgenti: { cartelle: [], file: {} }, // cartelle da cui arrivano i documenti ({ dir, tipo, sotto: con le sottocartelle }) e impronta dei file già letti ('tipo|percorso' -> impronta)
   strategia: { rinviate: [] }, // tab Strategia Fiscale: id delle fatture emesse per lavori dell'anno dopo (solo per il confronto)
   descrizioni: {},             // descrizioni dei riquadri cambiate a mano: 'tab|testo originale senza cifre' -> nuovo testo, con le cifre come segnaposto
   entrate: [],                 // tipo 'Fattura' → Fatture emesse, 'Corrispettivi' → Corrispettivi
@@ -383,7 +383,8 @@ async function ricalcolaTutto() {
     syncControlsFromState(); popolaAnni(); renderAll(); salvaSubito();
     showToast('Conti ricalcolati in tutti i tab. ' + note.join(' '), !!(esito && esito.errore), 12000);
     // i file con una finestra di controllo si aprono uno alla volta, dopo i conti
-    for (const passo of (esito ? esito.coda : [])) { await passo(); await importChiusi(); }
+    for (const passo of (esito ? esito.coda : [])) await passo();
+    if (esito && esito.coda.length) salvaSubito();
   } catch (e) { showToast('Ricalcolo non riuscito: ' + e.message, true); }
   ricalcoloInCorso = false;
 }
@@ -402,24 +403,23 @@ const TIPI_SORGENTE = {
 };
 const cartellaDi = (p) => p.replace(/[\\/][^\\/]*$/, '');
 const dentroCartella = (p, dir) => { const a = p.toLowerCase(), b = dir.toLowerCase().replace(/[\\/]+$/, ''); return a === b || a.startsWith(b + '\\') || a.startsWith(b + '/'); };
-function aggiungiCartella(tipo, dir) {
-  const c = appState.sorgenti.cartelle;
-  if (!dir || !TIPI_SORGENTE[tipo] || c.some((x) => x.tipo === tipo && dentroCartella(dir, x.dir))) return false;
-  appState.sorgenti.cartelle = c.filter((x) => !(x.tipo === tipo && dentroCartella(x.dir, dir)));   // una cartella più grande assorbe le sue sottocartelle
-  appState.sorgenti.cartelle.push({ dir, tipo });
+function aggiungiCartella(tipo, dir, sotto) {
+  const c = appState.sorgenti.cartelle, uguale = (x) => x.dir.toLowerCase().replace(/[\\/]+$/, '') === dir.toLowerCase().replace(/[\\/]+$/, '');
+  if (!dir || !TIPI_SORGENTE[tipo] || c.some((x) => x.tipo === tipo && (x.sotto ? dentroCartella(dir, x.dir) : uguale(x) && !sotto))) return false;
+  // una cartella con le sottocartelle assorbe quelle che contiene
+  appState.sorgenti.cartelle = c.filter((x) => !(x.tipo === tipo && (sotto ? dentroCartella(x.dir, dir) : uguale(x))));
+  appState.sorgenti.cartelle.push({ dir, tipo, sotto: !!sotto });
   return true;
 }
-/* File scelti o trascinati dall'utente: si ricordano cartella e impronta.
-   I file che arrivano dalla rilettura non hanno percorso e qui non contano. */
-async function ricordaOrigine(tipo, lista) {
+/* File scelti o trascinati dall'utente: si ricorda la loro cartella (senza le
+   sottocartelle), così «Ricalcola» la rilegge. I file che arrivano dalla
+   rilettura non hanno percorso e qui non contano. */
+function ricordaOrigine(tipo, lista) {
   if (!DESKTOP || !window.gestionale.percorsoFile) return;
   try {
-    const percorsi = [...lista].map((f) => window.gestionale.percorsoFile(f)).filter(Boolean);
-    if (!percorsi.length) return;
-    for (const p of percorsi) aggiungiCartella(tipo, cartellaDi(p));
-    const impronte = await window.gestionale.impronteFile(percorsi);
-    percorsi.forEach((p, i) => { if (impronte[i]) appState.sorgenti.file[tipo + '|' + p] = impronte[i]; });
-    saveState();
+    let nuove = 0;
+    for (const f of [...lista]) { const p = window.gestionale.percorsoFile(f); if (p && aggiungiCartella(tipo, cartellaDi(p), false)) nuove++; }
+    if (nuove) saveState();
   } catch (_) { /* ricordare l'origine è un di più: non blocca l'importazione */ }
 }
 const MODALI_IMPORT = ['import-modal', 'pdfc-modal', 'popdf-modal', 'carta-modal', 'scalare-modal'];
@@ -432,10 +432,18 @@ async function importChiusi() {
 /* Una fattura già registrata il cui file è stato cambiato: si aggiornano solo i
    dati che vengono dal file (data, importi, totale, rate) e la copia dell'XML.
    Restano id, tab, categoria e tutto quello che è stato scelto nell'app. */
-async function aggiornaVoceDaXml(f, chiave) {
+async function aggiornaVoceDaXml(f, chiave, soloConfronto = false) {
   const s = NOTE_CREDITO.has(f.tipoDoc) ? -1 : 1;
   let cambiata = false;
-  const metti = (v, campi) => { for (const [k, val] of Object.entries(campi)) if (JSON.stringify(v[k]) !== JSON.stringify(val)) { v[k] = val; cambiata = true; } };
+  const metti = (v, campi) => { for (const [k, val] of Object.entries(campi)) if (JSON.stringify(v[k]) !== JSON.stringify(val)) { if (!soloConfronto) v[k] = val; cambiata = true; } };
+  /* una fattura divisa a mano su più righe (merce e altro, per esempio) non si tocca mai:
+     si controlla solo che la somma delle righe sia quella del file */
+  const righe = [...appState.entrate, ...appState.parcelle, ...appState.acquisti].filter((x) => x.xml === chiave);
+  if (righe.length > 1) {
+    const somma = (k) => cent(righe.reduce((t, x) => t + (+x[k] || 0), 0));
+    const lontano = (x, y) => Math.abs(x - y) > 0.021;   // dividendo una fattura, un centesimo di arrotondamento ci sta
+    return righe.every((x) => x.imponibile != null) && (lontano(somma('imponibile'), s * f.imponibile) || (lontano(somma('iva'), s * f.iva) && somma('iva') !== 0)) ? 'divisa' : false;
+  }
   const e = appState.entrate.find((x) => x.xml === chiave), p = appState.parcelle.find((x) => x.xml === chiave), a = appState.acquisti.find((x) => x.xml === chiave);
   if (e) metti(e, { data: f.data, totale: s * f.totale, imponibile: s * f.imponibile, iva: s * f.iva });
   if (p) {
@@ -447,74 +455,114 @@ async function aggiornaVoceDaXml(f, chiave) {
   if (a) metti(a, { data: f.data, imponibile: s * f.imponibile, iva: a.provenienza !== 'IT' || a.sezione === 'polizze' ? 0 : s * f.iva,
     totaleDoc: totalePagato(f.tipoDoc, s * f.totale), rate: rateDaXml(f.tipoDoc, f.scadenze) });
   const v = e || p || a;
-  if (v && f.grezzo) { const copia = await conservaXml({ f, chiave }); if (copia) Object.assign(v, copia); }
+  if (v && f.grezzo && !soloConfronto) { const copia = await conservaXml({ f, chiave }); if (copia) Object.assign(v, copia); }
   return cambiata;
 }
+/* movimenti della carta tutti già registrati (stesso conto che fa la finestra di controllo) */
+function cartaTuttiDoppi(estratti) {
+  const visti = new Map();
+  for (const x of cartaVoci()) { const k = chiaveCarta(x); visti.set(k, (visti.get(k) || 0) + 1); }
+  for (const e of estratti) {
+    const qui = new Map();
+    for (const m of e.movimenti) { const k = chiaveMovCarta(m), occ = (qui.get(k) || 0) + 1; qui.set(k, occ); if (occ > (visti.get(k) || 0)) return false; }
+    for (const [k, n] of qui) visti.set(k, Math.max(visti.get(k) || 0, n));
+  }
+  return true;
+}
+const meseGiaUguale = (m) => { const prima = appState.entrate.filter((v) => v.registro === chiaveMese(m.anno, m.mese)); return prima.length > 0 && Math.abs(lordoDi(prima) - lordoMese(m)) < 0.01; };
+const firmaDati = () => JSON.stringify({ ...appState, sorgenti: null });
 async function rileggiSorgenti() {
-  const S = appState.sorgenti, note = [], coda = [];
+  const S = appState.sorgenti, note = [], coda = [], nonLetti = [];
   if (!S.cartelle.length) return { note: ['Nessuna cartella dei documenti da rileggere: si aggiungono a ogni importazione, o dalle Impostazioni.'], coda };
-  const scan = await window.gestionale.scansionaCartelle(S.cartelle.map((c) => ({ dir: c.dir, est: TIPI_SORGENTE[c.tipo].est })));
+  const scan = await window.gestionale.scansionaCartelle(S.cartelle.map((c) => ({ dir: c.dir, est: TIPI_SORGENTE[c.tipo].est, sotto: !!c.sotto })));
   const cambiati = [];
   for (const f of scan.file) {
     const tipo = S.cartelle[f.i].tipo, k = tipo + '|' + f.percorso;
     if (S.file[k] !== f.impronta) cambiati.push({ ...f, tipo, k, prima: S.file[k] });
   }
+  /* Un file ha la sua impronta in elenco solo quando il suo contenuto è dentro l'app:
+     finché non lo è (finestra di controllo chiusa senza registrare) viene riproposto. */
+  const segna = (lista) => { for (const x of lista) S.file[x.k] = x.impronta; };
   // mai visti ma uguali a una copia già nella cartella dei dati: sono già stati importati
   if (cambiati.some((x) => !x.prima)) {
     const copie = new Set(await window.gestionale.impronteAllegati());
-    for (const x of cambiati) if (!x.prima && copie.has(x.impronta)) { S.file[x.k] = x.impronta; x.gia = true; }
+    for (const x of cambiati) if (!x.prima && copie.has(x.impronta)) { segna([x]); x.gia = true; }
   }
   const daFare = cambiati.filter((x) => !x.gia);
   const mancanti = scan.mancanti.map((i) => S.cartelle[i].dir);
-  note.push(`Controllati ${scan.file.length} file in ${S.cartelle.length - mancanti.length} ${S.cartelle.length - mancanti.length === 1 ? 'cartella' : 'cartelle'}: ${daFare.length ? (daFare.length === 1 ? '1 nuovo o cambiato' : `${daFare.length} nuovi o cambiati`) : 'nessuno nuovo o cambiato'}.`);
+  const nCart = S.cartelle.length - mancanti.length;
+  note.push(`Controllati ${scan.file.length} file in ${nCart} ${nCart === 1 ? 'cartella' : 'cartelle'}: ${daFare.length ? (daFare.length === 1 ? '1 nuovo o cambiato' : `${daFare.length} nuovi o cambiati`) : 'nessuno nuovo o cambiato'}.`);
   if (mancanti.length) note.push(`${mancanti.length === 1 ? 'Cartella non trovata' : 'Cartelle non trovate'}: ${mancanti.join(', ')} (i dati già registrati restano).`);
   if (!daFare.length) return { note, coda, errore: !!mancanti.length };
   await window.gestionale.copiaPrimaDiRicalcola();
   const perTipo = {};
   for (const x of daFare) {
     const r = await window.gestionale.leggiSorgente(x.percorso);
-    if (!r || !r.ok) continue;
+    if (!r || !r.ok) { nonLetti.push(x.nome); continue; }
     x.file = new File([new Uint8Array(r.bytes)], x.nome);
     (perTipo[x.tipo] = perTipo[x.tipo] || []).push(x);
-    S.file[x.k] = x.impronta;
   }
-  const file = (tipo, filtro = () => true) => (perTipo[tipo] || []).filter(filtro).map((x) => x.file);
-  const letti = async (lettore, lista) => { try { return lista.length ? await lettore.leggiFile(lista) : null; } catch (_) { return null; } };
+  const voci = (tipo) => perTipo[tipo] || [];
+  const file = (lista) => lista.map((x) => x.file);
+  // legge i file col lettore del loro tipo; quelli che il lettore scarta si nominano nel riepilogo
+  const letti = async (lettore, lista) => {
+    if (!lista.length) return null;
+    try { const r = await lettore.leggiFile(file(lista)); for (const e of r.errori || []) nonLetti.push(e.file); return r; }
+    catch (_) { for (const x of lista) nonLetti.push(x.nome); return null; }
+  };
+  // finestra di controllo: i file si segnano come letti solo se l'utente registra qualcosa
+  const conFinestra = (lista, apriFinestra) => coda.push(async () => {
+    const prima = firmaDati();
+    await apriFinestra(file(lista));
+    await importChiusi();
+    if (firmaDati() !== prima) { segna(lista); saveState(); }
+  });
 
   // conto in banca: i movimenti nuovi si aggiungono, quelli già presenti si contano una volta sola
-  const rb = await letti(window.BancaPDF, file('banca'));
-  if (rb && rb.documenti.length) {
-    const n = await registraDocumentiBanca(rb.documenti, [], true);
-    note.push(`Conto in banca: ${n === 1 ? '1 movimento nuovo' : `${n} movimenti nuovi`}.`);
+  const rb = await letti(window.BancaPDF, voci('banca'));
+  if (rb) {
+    if (rb.documenti.length) {
+      const n = await registraDocumentiBanca(rb.documenti, [], true);
+      note.push(`Conto in banca: ${n === 1 ? '1 movimento nuovo' : `${n} movimenti nuovi`}.`);
+    }
+    segna(voci('banca'));
   }
-  // fatture elettroniche: quelle già registrate con il file cambiato si aggiornano, le nuove si propongono
-  let aggiornate = 0, nuove = 0;
+  /* Fatture elettroniche. Già registrata e file cambiato dopo l'ultima lettura: si aggiorna.
+     Già registrata ma file mai visto: si confronta soltanto. Non registrata: si propone. */
+  let aggiornate = 0, nuove = 0, lette = true;
+  const diverse = [];
   for (const modificati of [true, false]) {
-    const rx = await letti(window.FatturaPA, file('xml', (x) => !!x.prima === modificati));
-    if (!rx) continue;
+    const gruppo = voci('xml').filter((x) => !!x.prima === modificati);
+    const rx = await letti(window.FatturaPA, gruppo);
+    if (!rx) { lette = lette && !gruppo.length; continue; }
     const presenti = giaPresenti();
     for (const f of rx.fatture) {
       const chiave = chiaveFattura(f);
       if (!presenti.has(chiave)) nuove++;
-      else if (modificati && await aggiornaVoceDaXml(f, chiave)) aggiornate++;
+      else { const esito = await aggiornaVoceDaXml(f, chiave, !modificati); if (esito === 'divisa' || (esito && !modificati)) diverse.push(f.numero); else if (esito) aggiornate++; }
     }
   }
   if (aggiornate) note.push(`${aggiornate === 1 ? 'Aggiornata 1 fattura' : `Aggiornate ${aggiornate} fatture`} con il file cambiato.`);
-  if (nuove) { note.push(`${nuove === 1 ? '1 fattura nuova' : `${nuove} fatture nuove`} da controllare.`); coda.push(() => apriImport(file('xml'), '')); }
+  if (diverse.length) note.push(`${diverse.length === 1 ? 'Una fattura già registrata è diversa' : `${diverse.length} fatture già registrate sono diverse`} dal file (n. ${diverse.slice(0, 5).join(', ')}${diverse.length > 5 ? '…' : ''}): non le ho cambiate, controllale.`);
+  if (nuove) { note.push(`${nuove === 1 ? '1 fattura nuova' : `${nuove} fatture nuove`} da controllare.`); conFinestra(voci('xml'), (l) => apriImport(l, '')); }
+  else if (lette) segna(voci('xml'));
   // gli altri documenti hanno una finestra di controllo: si apre solo se c'è qualcosa di nuovo
-  const rc = await letti(window.CorrispettiviPDF, file('corrispettivi'));
-  if (rc && rc.documenti.length) coda.push(() => apriPdfCorrispettivi(file('corrispettivi')));
-  const rp = await letti(window.PolizzePDF, file('polizze'));
-  if (rp && (rp.documenti.some((d) => !giaRegistrata(d)) || (rp.altri || []).length)) coda.push(() => apriPdfPolizze(file('polizze')));
-  const rk = await letti(window.CartaEstratto, file('carta'));
-  if (rk && rk.estratti.length) coda.push(() => apriEstrattoCarta(file('carta')));
-  const rs = await letti(window.ScalarePDF, file('scalare'));
+  const rc = await letti(window.CorrispettiviPDF, voci('corrispettivi'));
+  if (rc) { if (rc.documenti.some((d) => mesiDelDocumento(d).some((m) => !meseGiaUguale(m)))) conFinestra(voci('corrispettivi'), apriPdfCorrispettivi); else segna(voci('corrispettivi')); }
+  const rp = await letti(window.PolizzePDF, voci('polizze'));
+  if (rp) { if (rp.documenti.some((d) => !giaRegistrata(d)) || (rp.altri || []).length) conFinestra(voci('polizze'), apriPdfPolizze); else segna(voci('polizze')); }
+  const rk = await letti(window.CartaEstratto, voci('carta'));
+  if (rk) { if (!cartaTuttiDoppi(rk.estratti)) conFinestra(voci('carta'), apriEstrattoCarta); else segna(voci('carta')); }
+  const rs = await letti(window.ScalarePDF, voci('scalare'));
   if (rs) {
     const gia = new Set(vociScalare().map((x) => x.scalare && x.scalare.k).filter(Boolean));
-    if (rs.documenti.some((d) => ['oneri', 'interessi'].some((t) => (t === 'oneri' ? d.oneri : d.interessiDaAddebitare) > 0 && !gia.has(chiaveScalare(d, t))))) coda.push(() => apriPdfScalare(file('scalare')));
+    if (rs.documenti.some((d) => ['oneri', 'interessi'].some((t) => (t === 'oneri' ? d.oneri : d.interessiDaAddebitare) > 0 && !gia.has(chiaveScalare(d, t))))) conFinestra(voci('scalare'), apriPdfScalare);
+    else segna(voci('scalare'));
   }
-  if (coda.length) note.push('Ora si aprono le finestre di controllo dei file nuovi.');
-  return { note, coda, errore: !!mancanti.length };
+  const unici = [...new Set(nonLetti)];
+  if (unici.length) note.push(`${unici.length === 1 ? 'File non letto' : `${unici.length} file non letti`}: ${unici.slice(0, 6).join(', ')}${unici.length > 6 ? '…' : ''}.`);
+  if (coda.length) note.push('Ora si aprono le finestre di controllo dei file nuovi: se le chiudi senza registrare, i file tornano al prossimo «Ricalcola».');
+  return { note, coda, errore: !!mancanti.length || !!unici.length };
 }
 function disegnaCartelle() {
   const box = $('cartelle-lista');
@@ -524,6 +572,7 @@ function disegnaCartelle() {
   box.innerHTML = c.length ? `<ul class="divide-y divide-slate-100 border border-slate-200 rounded-xl">${c.map((x, i) => `<li class="flex items-center gap-3 px-3 py-2 text-xs">
       <span class="shrink-0 px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">${esc(TIPI_SORGENTE[x.tipo] ? TIPI_SORGENTE[x.tipo].nome : x.tipo)}</span>
       <span class="flex-1 min-w-0 truncate text-slate-700" title="${esc(x.dir)}">${esc(x.dir)}</span>
+      <span class="shrink-0 text-slate-400">${x.sotto ? 'con le sottocartelle' : 'solo questa cartella'}</span>
       <button type="button" data-action="cartella-togli" data-i="${i}" class="shrink-0 px-2 py-1 rounded-lg text-rose-600 hover:bg-rose-50 font-semibold">Togli</button></li>`).join('')}</ul>`
     : '<p class="text-xs text-slate-400">Nessuna cartella: si aggiungono da sole quando importi un file.</p>';
   if (!$('cartella-tipo').options.length) $('cartella-tipo').innerHTML = Object.entries(TIPI_SORGENTE).map(([k, v]) => `<option value="${k}">${esc(v.nome)}</option>`).join('');
@@ -531,7 +580,7 @@ function disegnaCartelle() {
 async function scegliCartellaDocumenti() {
   const dir = await window.gestionale.scegliCartella();
   if (!dir) return;
-  showToast(aggiungiCartella($('cartella-tipo').value, dir) ? 'Cartella aggiunta: verrà riletta a ogni «Ricalcola».' : 'Questa cartella c\'è già.');
+  showToast(aggiungiCartella($('cartella-tipo').value, dir, true) ? 'Cartella aggiunta: verrà riletta a ogni «Ricalcola».' : 'Questa cartella c\'è già.');
   saveState(); disegnaCartelle();
 }
 

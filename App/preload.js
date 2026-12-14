@@ -18,7 +18,6 @@ contextBridge.exposeInMainWorld('gestionale', {
   scegliCartella:     ()         => ipcRenderer.invoke('cartella:scegli'),
   scansionaCartelle:  (cartelle) => ipcRenderer.invoke('cartelle:scansiona', cartelle),
   leggiSorgente:      (percorso) => ipcRenderer.invoke('cartelle:leggi', percorso),
-  impronteFile:       (percorsi) => ipcRenderer.invoke('cartelle:impronte', percorsi),
   impronteAllegati:   ()         => ipcRenderer.invoke('allegati:impronte'),
   copiaPrimaDiRicalcola: ()      => ipcRenderer.invoke('copia:prima-di-ricalcola'),
 

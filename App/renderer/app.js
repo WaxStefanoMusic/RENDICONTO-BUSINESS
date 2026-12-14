@@ -2665,7 +2665,7 @@ if (DESKTOP && window.gestionale.onMenu) {
 // ---------------------------------------------------------------------------
 // Descrizioni dei riquadri modificabili (tasto destro → Modifica)
 // ---------------------------------------------------------------------------
-/* Si può cambiare il testo descrittivo di un riquadro, non le cifre né le tabelle.
+/* Si possono cambiare i testi di un riquadro (titolo, spiegazione, voci di tabella), non le cifre.
    La modifica è legata alla sezione e al testo originale senza le cifre: così resta
    valida quando cambiano anno e importi, e sparisce da sola se l'app cambia la frase. */
 const NUM_DESC = /\d+(?:[.,]\d+)*/g;
@@ -2687,41 +2687,52 @@ function descRiempi(modello, originale) {
   const nums = originale.match(NUM_DESC) || [];
   return modello.replace(/⟦(\d+)⟧/g, (_, i) => nums[+i] ?? '');
 }
-/* Modificabili solo le frasi di spiegazione: non i titoli, non le righe «voce: valore»,
-   non date e importi, niente dentro tabelle, moduli e pulsanti. */
+/* Modificabili: le frasi di spiegazione, i titoli dei riquadri (h2-h4 e le etichette
+   in maiuscolo) e i testi delle tabelle (intestazioni e voci scritte dall'app).
+   Non lo sono cifre e date, moduli e pulsanti, né le righe degli elenchi di documenti
+   e movimenti: quelle sono dati, si cambiano dalla loro scheda. */
+const DESC_SEL = 'p, h2, h3, h4, th, td';
+const DESC_DATI = 'tbody[id^="tbody-"], #prelievi-elenchi, [id^="scad-"]';
+const descOrigEl = (el) => el.querySelector(':scope > span[data-desc-orig]');
+const descVisEl = (el) => el.querySelector(':scope > span[data-desc-vis]');
 function descEditabile(el) {
-  const p = el && el.closest ? el.closest('p') : null;
-  if (!p || !p.closest('.tab-content') || p.closest('table, form, button, label, a')) return null;
-  if (p.dataset.descMod) return p;
-  if (/font-(extra)?bold|font-semibold|uppercase|text-2xl|text-xl|text-lg/.test(p.className) || p.querySelector('input, select, textarea, button')) return null;
+  const p = el && el.closest ? el.closest(DESC_SEL) : null;
+  if (!p || !p.closest('.tab-content') || p.closest('form, button, label, a')) return null;
+  const cella = p.closest('td');
+  if (cella && cella.closest(DESC_DATI)) return null;
+  if (descOrigEl(p)) return p;
+  if (p.querySelector('input, select, textarea, button, a, p, div, ul, table, svg')) return null;
   const t = p.textContent.replace(/\s+/g, ' ').trim();
   const lettere = (x) => x.replace(/[^A-Za-zÀ-ÿ]/g, '').length;
+  if (p.matches('h2, h3, h4, th, td') || /\buppercase\b/.test(p.className)) return lettere(t) >= 3 ? p : null;
+  if (/font-(extra)?bold|font-semibold|text-2xl|text-xl|text-lg/.test(p.className)) return null;
   if (lettere(t) < 20) return null;
   const dp = t.indexOf(': ');
   if (dp > 0 && dp <= 40 && lettere(t.slice(dp)) < 30) return null;     // «Scadenza: lun 18 maggio 2026», «Fatture nell'anno: 45»
   return p;
 }
 const chiaveDesc = (p, testo) => p.closest('.tab-content').id + '|' + descNorm(testo);
+/* Il testo originale non si butta: resta nascosto dentro l'elemento, così l'app continua
+   ad aggiornarne anno e cifre, e il testo modificato li riprende a ogni disegno. */
 function applicaDescrizioni() {
   const d = appState.descrizioni || {};
-  if (!Object.keys(d).length && !document.querySelector('[data-desc-mod]')) return;
-  document.querySelectorAll('.tab-content p').forEach((p) => {
-    if (p.dataset.descMod) {
-      const m = d[chiaveDesc(p, p.dataset.descOrig)];
-      const nostro = p.dataset.descMesso === p.textContent;        // il testo è ancora quello messo da qui
-      if (m != null && nostro) {
-        const t = descRiempi(m, p.dataset.descOrig);
-        if (t !== p.textContent) p.textContent = p.dataset.descMesso = t;
-        return;
-      }
-      if (nostro) p.innerHTML = p.dataset.descHtml;                // modifica tolta: torna l'originale
-      delete p.dataset.descMod; delete p.dataset.descOrig; delete p.dataset.descHtml; delete p.dataset.descMesso;   // oppure l'app ha riscritto il testo
+  if (!Object.keys(d).length && !document.querySelector('[data-desc-orig]')) return;
+  document.querySelectorAll('.tab-content :is(' + DESC_SEL + ')').forEach((p) => {
+    const o = descOrigEl(p);
+    if (o) {
+      const m = d[chiaveDesc(p, o.textContent)], v = descVisEl(p);
+      if (m != null && v) { const t = descRiempi(m, o.textContent); if (v.textContent !== t) v.textContent = t; return; }
+      if (v) v.remove();                                           // modifica tolta: torna l'originale
+      o.replaceWith(...o.childNodes);
+      return;
     }
     if (!descEditabile(p)) return;
     const m = d[chiaveDesc(p, p.textContent)];
     if (m == null) return;
-    p.dataset.descOrig = p.textContent; p.dataset.descHtml = p.innerHTML; p.dataset.descMod = '1';
-    p.textContent = p.dataset.descMesso = descRiempi(m, p.dataset.descOrig);
+    const s = document.createElement('span'), v = document.createElement('span');
+    s.dataset.descOrig = '1'; s.hidden = true; s.append(...p.childNodes);
+    v.dataset.descVis = '1'; v.textContent = descRiempi(m, s.textContent);
+    p.append(s, v);
   });
 }
 let descInCorso = null;       // paragrafo su cui si è fatto clic col tasto destro
@@ -2734,12 +2745,12 @@ new MutationObserver(() => {
 document.addEventListener('contextmenu', (e) => {
   descInCorso = e.defaultPrevented ? null : descEditabile(e.target);
   // il menu lo disegna l'app desktop: deve sapere se aggiungere «Modifica»
-  if (DESKTOP && window.gestionale.menuDescrizione) window.gestionale.menuDescrizione(!descInCorso ? 0 : descInCorso.dataset.descMod ? 2 : 1);
+  if (DESKTOP && window.gestionale.menuDescrizione) window.gestionale.menuDescrizione(!descInCorso ? 0 : descOrigEl(descInCorso) ? 2 : 1);
 });
 function apriModificaDescrizione() {
   if (!descInCorso || !descInCorso.isConnected) return;
-  $('desc-testo').value = descInCorso.textContent.replace(/[ \t]+/g, ' ').trim();
-  $('desc-ripristina').classList.toggle('hidden', !descInCorso.dataset.descMod);
+  $('desc-testo').value = (descVisEl(descInCorso) || descInCorso).textContent.replace(/\s+/g, ' ').trim();
+  $('desc-ripristina').classList.toggle('hidden', !descOrigEl(descInCorso));
   apri($('desc-modal'));
   $('desc-testo').focus();
 }
@@ -2747,7 +2758,7 @@ function salvaDescrizione(testo) {
   const p = descInCorso;
   chiudi($('desc-modal'));
   if (!p || !p.isConnected) return;
-  const orig = p.dataset.descMod ? p.dataset.descOrig : p.textContent;
+  const orig = (descOrigEl(p) || p).textContent;
   const k = chiaveDesc(p, orig);
   appState.descrizioni = { ...(appState.descrizioni || {}) };
   if (testo == null || !testo.trim()) delete appState.descrizioni[k]; else appState.descrizioni[k] = descModello(testo.trim(), orig);
@@ -2755,7 +2766,7 @@ function salvaDescrizione(testo) {
   applicaDescrizioni();
   renderAll();               // i testi originali con anno e nomi si ridisegnano
 }
-const ripristinaDescrizione = () => { if (descInCorso && descInCorso.dataset.descMod) salvaDescrizione(null); };
+const ripristinaDescrizione = () => { if (descInCorso && descOrigEl(descInCorso)) salvaDescrizione(null); };
 
 // ---------------------------------------------------------------------------
 // Ricerca nelle tabelle

@@ -86,7 +86,7 @@ const STATO_VUOTO = () => ({
   fiscale: {},                 // anno -> { s1/s2: { detr, irpef, inps, com }, irap }: altre detrazioni IRPEF e acconti versati nell'anno
   impostazioni: IMPOSTAZIONI_BASE(),
   sorgenti: { cartelle: [], file: {}, auto: true }, // auto: i file nuovi si registrano senza finestra di controllo; cartelle da cui arrivano i documenti ({ dir, tipo, sotto: con le sottocartelle }) e impronta dei file già letti ('tipo|percorso' -> impronta)
-  documenti: { dich: [], inventari: [], ricevute: [], nonLetti: [], manuali: null }, // dichiarazioni, inventari e ricevute letti dalle cartelle (solo confronto); manuali: anni già inseriti a mano, da non riempire
+  documenti: { dich: [], inventari: [], ricevute: [], nonLetti: [] }, // dichiarazioni, elenchi F24, inventari e ricevute letti dalle cartelle dei documenti (per il confronto)
   strategia: { rinviate: [] }, // tab Strategia Fiscale: id delle fatture emesse per lavori dell'anno dopo (solo per il confronto)
   descrizioni: {},             // descrizioni dei riquadri cambiate a mano: 'tab|testo originale senza cifre' -> nuovo testo, con le cifre come segnaposto
   entrate: [],                 // tipo 'Fattura' → Fatture emesse, 'Corrispettivi' → Corrispettivi
@@ -169,7 +169,7 @@ function normalizza(s) {
   st.parcelle = Array.isArray(st.parcelle) ? st.parcelle : [];
   st.strategia = { rinviate: Array.isArray(st.strategia?.rinviate) ? st.strategia.rinviate : [] };
   { const d = st.documenti && typeof st.documenti === 'object' ? st.documenti : {}, l = (x) => (Array.isArray(x) ? x : []);
-    st.documenti = { dich: l(d.dich).filter((x) => x && x.righi), inventari: l(d.inventari), ricevute: l(d.ricevute), nonLetti: l(d.nonLetti), manuali: Array.isArray(d.manuali) ? d.manuali : null }; }
+    st.documenti = { dich: l(d.dich).filter((x) => x && x.righi), inventari: l(d.inventari), ricevute: l(d.ricevute), nonLetti: l(d.nonLetti) }; }
   if (typeof st.descrizioni !== 'object' || st.descrizioni === null || Array.isArray(st.descrizioni)) st.descrizioni = {};
   st.regole = Array.isArray(st.regole) ? st.regole.filter((r) => r && r.dest && (r.piva || r.nome)) : [];
   if (typeof st.registroRiepiloghi !== 'object' || st.registroRiepiloghi === null || Array.isArray(st.registroRiepiloghi)) st.registroRiepiloghi = {};
@@ -513,6 +513,11 @@ async function rileggiSorgenti() {
   }
   const daFare = cambiati.filter((x) => !x.gia);
   const mancanti = scan.mancanti.map((i) => S.cartelle[i].dir);
+  { // dichiarazioni, inventari e ricevute il cui file non è più nella cartella si tolgono (non se manca la cartella intera)
+    const presenti = new Set(scan.file.map((f) => S.cartelle[f.i].tipo + '|' + f.percorso)), D = appState.documenti;
+    const resta = (x) => { const i = String(x.k).indexOf('|'), tipo = String(x.k).slice(0, i), p = String(x.k).slice(i + 1); return !GENERI_DOCUMENTI[tipo] || presenti.has(x.k) || mancanti.some((m) => dentroCartella(p, m)); };
+    for (const l of ['dich', 'inventari', 'ricevute', 'nonLetti']) { const n = D[l].length; D[l] = D[l].filter(resta); if (D[l].length !== n) for (const k of Object.keys(S.file)) if (GENERI_DOCUMENTI[k.slice(0, k.indexOf('|'))] && !presenti.has(k) && !mancanti.some((m) => dentroCartella(k.slice(k.indexOf('|') + 1), m))) delete S.file[k]; }
+  }
   const nCart = S.cartelle.length - mancanti.length;
   note.push(`Controllati ${scan.file.length} file in ${nCart} ${nCart === 1 ? 'cartella' : 'cartelle'}: ${daFare.length ? (daFare.length === 1 ? '1 nuovo o cambiato' : `${daFare.length} nuovi o cambiati`) : 'nessuno nuovo o cambiato'}.`);
   if (mancanti.length) note.push(`${mancanti.length === 1 ? 'Cartella non trovata' : 'Cartelle non trovate'}: ${mancanti.join(', ')} (i dati già registrati restano).`);
@@ -593,7 +598,7 @@ async function rileggiSorgenti() {
     let r = null;
     try { r = await window.DocumentiFiscali.leggiFile([x.file], genere); } catch (e) { r = { documenti: [], errori: [{ errore: e.message || String(e) }] }; }
     const d = r.documenti[0];
-    if (d) { registraDocumentoFiscale(d, x.k, sogg, x.nome); nDoc++; }
+    if (d) { registraDocumentoFiscale(d, x.k, sogg, x.percorso.split(/[\\/]/).slice(-2).join(' / ')); nDoc++; }   // con la cartella: gli elenchi F24 hanno tutti lo stesso nome
     else { const D = appState.documenti; for (const l of ['dich', 'inventari', 'ricevute', 'nonLetti']) D[l] = D[l].filter((q) => q.k !== x.k); D.nonLetti.push({ k: x.k, sogg, nome: x.nome, errore: (r.errori[0] && r.errori[0].errore) || 'non letto' }); nonLetti.push(x.nome); }
     segna([x]);
   }
@@ -610,8 +615,7 @@ async function rileggiSorgenti() {
 /* ---------------------------------------------------------------------------
    Dichiarazioni fiscali, inventario e ricevute letti dalle cartelle dei documenti.
    Quello che i documenti dicono resta a parte (appState.documenti): i conti usano
-   solo i valori di appState.fiscale. Un valore che manca si riempie da solo negli
-   anni non ancora inseriti a mano; uno diverso si mostra e si cambia solo a mano. */
+   solo i valori di appState.fiscale, che dalle dichiarazioni si cambiano solo a mano. */
 const GENERI_DOCUMENTI = { dich_soc: ['dichiarazioni', 'soc'], dich_s1: ['dichiarazioni', 's1'], dich_s2: ['dichiarazioni', 's2'], inventario: ['inventario'], ricevute: ['ricevute'] };
 const NOMI_MODELLO = { irap: 'Modello IRAP', iva: 'Modello IVA', sp: 'Redditi società di persone', pf: 'Redditi persone fisiche', f24: 'Elenco dei versamenti F24' };
 const SOGGETTI_DICH = { soc: 'Business', s1: 'Socio di Maggioranza', s2: 'Socio di Minoranza' };
@@ -648,7 +652,7 @@ const VOCI_DICH = {
     { nome: 'Ritenute d\'acconto (quota)', mod: 'pf', rigo: 'RH19', calc: 'rit', calcNome: 'quota delle ritenute' },
     { nome: 'Reddito complessivo', mod: 'pf', rigo: 'RN1' },
     { nome: 'Oneri deducibili', mod: 'pf', rigo: 'RN3' },
-    { nome: 'Reddito imponibile', mod: 'pf', rigo: 'RN4', calc: 'imponibile', calcNome: 'imponibile usato dall\'app', campo: 'imponibileDich' },
+    { nome: 'Reddito imponibile', mod: 'pf', rigo: 'RN4', calc: 'imponibile', calcNome: 'imponibile usato dall\'app', campo: 'imponibileDich', zero: true },
     { nome: 'IRPEF lorda', mod: 'pf', rigo: 'RN5' },
     { nome: 'Totale detrazioni', mod: 'pf', rigo: 'RN22' },
     { nome: 'IRPEF netta', mod: 'pf', rigo: 'RN26', calc: 'irpef', calcNome: 'IRPEF dell\'app', campo: 'saldoIrpef', saldo: true },
@@ -687,24 +691,25 @@ function registraDocumentoFiscale(d, k, sogg, nome) {
   else if (d.tipo === 'inventario') D.inventari.push({ k, anno: d.anno, totale: d.totale, articoli: d.articoli, quadra: d.quadra, nome });
   else if (d.tipo === 'ricevuta') D.ricevute.push({ k, anno: d.anno, data: d.data, numero: d.numero, descr: d.descr, importo: d.importo, nome });
 }
-/* Riempie i valori che mancano (mai quelli già scritti) e conta quelli diversi.
-   Gli anni che avevano già il reddito dichiarato inserito a mano non si toccano. */
+/* Da solo si riempie soltanto il magazzino di fine anno, se manca. I valori delle dichiarazioni
+   non si scrivono mai da soli (rifatti così, 2024 e 2025 cambiano di qualche centesimo): si
+   contano quelli diversi e nel tab c'è il pulsante «Usa la dichiarazione». */
 function applicaDocumentiFiscali(riempi) {
   const D = appState.documenti;
-  if (!Array.isArray(D.manuali)) D.manuali = Object.keys(appState.fiscale).map(Number).filter((a) => !vuotoV(appState.fiscale[a]?.soc?.reddito));
   let riempiti = 0, diversi = 0;
-  const prova = (anno, percorso, dich, libero) => {
+  const prova = (anno, percorso, dich, libero, ancheZero) => {
     if (dich == null || !annoGestito(anno)) return;
     const ora = leggiFiscale(anno, percorso);
-    if (vuotoV(ora)) { if (riempi && libero && dich !== 0) { scriviFiscale(anno, percorso, dich); riempiti++; } }
+    if (vuotoV(ora)) { if (riempi && libero && (dich !== 0 || ancheZero)) { scriviFiscale(anno, percorso, dich); riempiti++; } }
     else if (!uguali(ora, dich)) diversi++;
   };
-  for (const inv of D.inventari) prova(inv.anno, ['chiusura', 'rimFin'], inv.totale, true);
+  // l'inventario riempie il magazzino solo se la somma delle righe torna e non ce n'è un altro dello stesso anno con un totale diverso
+  for (const inv of D.inventari) prova(inv.anno, ['chiusura', 'rimFin'], inv.totale, inv.quadra && !D.inventari.some((x) => x.anno === inv.anno && x.totale !== inv.totale));
   const anni = [...new Set(D.dich.filter((x) => x.modello !== 'f24').map((x) => x.anno))];
   for (const anno of anni) for (const sogg of ['soc', 's1', 's2']) for (const v of VOCI_DICH[sogg === 'soc' ? 'soc' : 'socio']) {
-    if (!v.campo || v.saldo && D.manuali.includes(anno)) continue;
+    if (!v.campo || v.saldo) continue;      // l'IRPEF netta si confronta nel tab con quella calcolata
     const val = valoreVoceDich(v, sogg, anno);
-    if (val) prova(anno, percorsoFiscale(sogg, v.campo), v.saldo ? val.perCampo : val.mostrato, !D.manuali.includes(anno));
+    if (val) prova(anno, percorsoFiscale(sogg, v.campo), v.zero ? val.mostrato || 0 : val.mostrato, false);
   }
   return { riempiti, diversi };
 }
@@ -760,7 +765,7 @@ function disegnaDichiarazioni() {
         <td class="${TD} text-right whitespace-nowrap">${spesa ? '<span class="font-semibold text-emerald-700">✓ combacia</span>' : '<span class="font-semibold text-rose-600">manca tra le spese</span>'}</td></tr>`);
     }
   }
-  if (righe.length) pezzi.push(scheda(`Dichiarato e nell'app: anno d'imposta ${anno}`, `A sinistra quello che c'è scritto nei documenti, a destra quello che usa l'app. Le dichiarazioni sono in euro interi: una differenza sotto 1 € conta come uguale.${!gestito ? ` Il ${anno} non è tra gli anni con vendite registrate nell'app: i documenti sono solo un riferimento.` : ''}${D.manuali && D.manuali.includes(anno) ? ` I dati del ${anno} erano già inseriti a mano: non li cambio da solo.` : ''}`,
+  if (righe.length) pezzi.push(scheda(`Dichiarato e nell'app: anno d'imposta ${anno}`, `A sinistra quello che c'è scritto nei documenti, a destra quello che usa l'app. Le dichiarazioni sono in euro interi: una differenza sotto 1 € conta come uguale.${!gestito ? ` Il ${anno} non è tra gli anni con vendite registrate nell'app: i documenti sono solo un riferimento.` : ''}${gestito ? ' I valori delle dichiarazioni non li scrivo da solo nei conti: dove sono diversi c\'è il pulsante «Usa la dichiarazione».' : ''}`,
     `<div class="overflow-x-auto"><table class="w-full text-left border-collapse"><thead><tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500"><th class="${TH}">Voce</th><th class="${TH}">Rigo</th><th class="${TH} text-right">Nel documento</th><th class="${TH} text-right">Nell'app</th><th class="${TH} text-right">Esito</th></tr></thead>
       <tbody class="divide-y divide-slate-100 text-xs sm:text-sm">${righe.join('')}</tbody></table></div>`));
   // ---- versamenti F24 riferiti all'anno

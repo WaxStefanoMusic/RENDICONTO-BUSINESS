@@ -85,7 +85,7 @@ const STATO_VUOTO = () => ({
   inail: {},                   // anno -> premio INAIL annuo dei soci { s1, s2 }
   fiscale: {},                 // anno -> { s1/s2: { detr, irpef, inps, com }, irap }: altre detrazioni IRPEF e acconti versati nell'anno
   impostazioni: IMPOSTAZIONI_BASE(),
-  sorgenti: { cartelle: [], file: {} }, // cartelle da cui arrivano i documenti ({ dir, tipo, sotto: con le sottocartelle }) e impronta dei file già letti ('tipo|percorso' -> impronta)
+  sorgenti: { cartelle: [], file: {}, auto: true }, // auto: i file nuovi si registrano senza finestra di controllo; cartelle da cui arrivano i documenti ({ dir, tipo, sotto: con le sottocartelle }) e impronta dei file già letti ('tipo|percorso' -> impronta)
   strategia: { rinviate: [] }, // tab Strategia Fiscale: id delle fatture emesse per lavori dell'anno dopo (solo per il confronto)
   descrizioni: {},             // descrizioni dei riquadri cambiate a mano: 'tab|testo originale senza cifre' -> nuovo testo, con le cifre come segnaposto
   entrate: [],                 // tipo 'Fattura' → Fatture emesse, 'Corrispettivi' → Corrispettivi
@@ -190,7 +190,7 @@ function normalizza(s) {
     const v = +st.creditoIvaPrec || 0;
     st.creditoIvaPrec = v ? { [st.anno]: v } : {};
   }
-  st.sorgenti = { cartelle: ((s && s.sorgenti && s.sorgenti.cartelle) || []).filter((c) => c && c.dir && c.tipo), file: { ...((s && s.sorgenti && s.sorgenti.file) || {}) } };
+  st.sorgenti = { cartelle: ((s && s.sorgenti && s.sorgenti.cartelle) || []).filter((c) => c && c.dir && c.tipo), file: { ...((s && s.sorgenti && s.sorgenti.file) || {}) }, auto: !(s && s.sorgenti && s.sorgenti.auto === false) };
   st.anno = +st.anno || new Date().getFullYear();
   return st;
 }
@@ -380,11 +380,25 @@ async function ricalcolaTutto() {
     const corrette = (await completaTotaliXml(true)) + (await completaRateXml(true));
     if (corrette) note.push(`${corrette === 1 ? 'Aggiornata 1 fattura' : `Aggiornate ${corrette} fatture`} dai file XML.`);
     if (DESKTOP) { esito = await rileggiSorgenti(); note.push(...esito.note); }
+    const coda = esito ? esito.coda : [], daSolo = appState.sorgenti.auto && coda.length > 0;
+    if (daSolo) {
+      // i file nuovi si registrano da soli, con le scelte che la finestra di controllo proporrebbe
+      const tab = document.querySelector('.tab-content:not(.hidden)')?.id.replace('tab-', ''), anno = appState.anno;
+      const quante = () => appState.entrate.length + appState.acquisti.length + appState.parcelle.length;
+      const prima = quante();
+      for (const passo of coda) await passo();
+      const n = quante() - prima;
+      note.push(n > 0 ? `${n === 1 ? 'Registrata da sola 1 voce nuova' : `Registrate da sole ${n} voci nuove`}: controlla tab e categoria.` : 'Nessuna voce nuova registrata.');
+      appState.anno = anno;
+      if (tab) switchTab(tab);
+    }
     syncControlsFromState(); popolaAnni(); renderAll(); salvaSubito();
     showToast('Conti ricalcolati in tutti i tab. ' + note.join(' '), !!(esito && esito.errore), 12000);
-    // i file con una finestra di controllo si aprono uno alla volta, dopo i conti
-    for (const passo of (esito ? esito.coda : [])) await passo();
-    if (esito && esito.coda.length) salvaSubito();
+    if (!daSolo) {
+      // i file con una finestra di controllo si aprono uno alla volta, dopo i conti
+      for (const passo of coda) await passo();
+      if (coda.length) salvaSubito();
+    }
   } catch (e) { showToast('Ricalcolo non riuscito: ' + e.message, true); }
   ricalcoloInCorso = false;
 }
@@ -423,6 +437,7 @@ function ricordaOrigine(tipo, lista) {
   } catch (_) { /* ricordare l'origine è un di più: non blocca l'importazione */ }
 }
 const MODALI_IMPORT = ['import-modal', 'pdfc-modal', 'popdf-modal', 'carta-modal', 'scalare-modal'];
+const CONFERME_IMPORT = { 'import-modal': () => confermaImport(), 'pdfc-modal': () => confermaPdfCorrispettivi(), 'popdf-modal': () => confermaPdfPolizze(), 'carta-modal': () => confermaEstrattoCarta(), 'scalare-modal': () => confermaPdfScalare() };
 const importAperto = () => MODALI_IMPORT.some((id) => $(id) && !$(id).classList.contains('hidden'));
 // aspetta che l'utente abbia chiuso la finestra di controllo (e quella che a volte la segue)
 async function importChiusi() {
@@ -514,6 +529,10 @@ async function rileggiSorgenti() {
   const conFinestra = (lista, apriFinestra) => coda.push(async () => {
     const prima = firmaDati();
     await apriFinestra(file(lista));
+    if (S.auto) {
+      // conferma da sola; se la finestra resta aperta (manca un dato) decide l'utente
+      for (let giri = 0; giri < 4 && importAperto(); giri++) for (const [id, conferma] of Object.entries(CONFERME_IMPORT)) if (!$(id).classList.contains('hidden')) await conferma();
+    }
     await importChiusi();
     if (firmaDati() !== prima) { segna(lista); saveState(); }
   });
@@ -544,7 +563,7 @@ async function rileggiSorgenti() {
   }
   if (aggiornate) note.push(`${aggiornate === 1 ? 'Aggiornata 1 fattura' : `Aggiornate ${aggiornate} fatture`} con il file cambiato.`);
   if (diverse.length) note.push(`${diverse.length === 1 ? 'Una fattura già registrata è diversa' : `${diverse.length} fatture già registrate sono diverse`} dal file (n. ${diverse.slice(0, 5).join(', ')}${diverse.length > 5 ? '…' : ''}): non le ho cambiate, controllale.`);
-  if (nuove) { note.push(`${nuove === 1 ? '1 fattura nuova' : `${nuove} fatture nuove`} da controllare.`); conFinestra(voci('xml'), (l) => apriImport(l, '')); }
+  if (nuove) { note.push(`${nuove === 1 ? '1 fattura nuova' : `${nuove} fatture nuove`}.`); conFinestra(voci('xml'), (l) => apriImport(l, '')); }
   else if (lette) segna(voci('xml'));
   // gli altri documenti hanno una finestra di controllo: si apre solo se c'è qualcosa di nuovo
   const rc = await letti(window.CorrispettiviPDF, voci('corrispettivi'));
@@ -561,7 +580,7 @@ async function rileggiSorgenti() {
   }
   const unici = [...new Set(nonLetti)];
   if (unici.length) note.push(`${unici.length === 1 ? 'File non letto' : `${unici.length} file non letti`}: ${unici.slice(0, 6).join(', ')}${unici.length > 6 ? '…' : ''}.`);
-  if (coda.length) note.push('Ora si aprono le finestre di controllo dei file nuovi: se le chiudi senza registrare, i file tornano al prossimo «Ricalcola».');
+  if (coda.length && !S.auto) note.push('Ora si aprono le finestre di controllo dei file nuovi: se le chiudi senza registrare, i file tornano al prossimo «Ricalcola».');
   return { note, coda, errore: !!mancanti.length || !!unici.length };
 }
 function disegnaCartelle() {
@@ -569,6 +588,7 @@ function disegnaCartelle() {
   if (!box) return;
   $('cartelle-sezione').classList.toggle('hidden', !DESKTOP);
   const c = appState.sorgenti.cartelle;
+  $('cartelle-auto').checked = appState.sorgenti.auto;
   box.innerHTML = c.length ? `<ul class="divide-y divide-slate-100 border border-slate-200 rounded-xl">${c.map((x, i) => `<li class="flex items-center gap-3 px-3 py-2 text-xs">
       <span class="shrink-0 px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">${esc(TIPI_SORGENTE[x.tipo] ? TIPI_SORGENTE[x.tipo].nome : x.tipo)}</span>
       <span class="flex-1 min-w-0 truncate text-slate-700" title="${esc(x.dir)}">${esc(x.dir)}</span>
@@ -577,6 +597,7 @@ function disegnaCartelle() {
     : '<p class="text-xs text-slate-400">Nessuna cartella: si aggiungono da sole quando importi un file.</p>';
   if (!$('cartella-tipo').options.length) $('cartella-tipo').innerHTML = Object.entries(TIPI_SORGENTE).map(([k, v]) => `<option value="${k}">${esc(v.nome)}</option>`).join('');
 }
+document.addEventListener('change', (e) => { if (e.target.id === 'cartelle-auto') { appState.sorgenti.auto = e.target.checked; saveState(); } });
 async function scegliCartellaDocumenti() {
   const dir = await window.gestionale.scegliCartella();
   if (!dir) return;

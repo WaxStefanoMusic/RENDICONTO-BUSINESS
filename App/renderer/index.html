@@ -295,7 +295,8 @@
         <button data-tab="imposte" class="tab-btn">16. Imposte Soci &amp; INPS</button>
         <button data-tab="prelievi" class="tab-btn">17. Giroconti/Prelievi Soci</button>
         <button data-tab="strategia" class="tab-btn">18. Strategia Fiscale</button>
-        <button data-tab="guida" class="tab-btn">19. Guida &amp; Adempimenti</button>
+        <button data-tab="dichiarazioni" class="tab-btn">19. Dichiarazioni Fiscali</button>
+        <button data-tab="guida" class="tab-btn">20. Guida &amp; Adempimenti</button>
       </nav>
     </aside>
 
@@ -1425,6 +1426,20 @@
       </div>
     </section>
 
+    <!-- TAB: DICHIARAZIONI FISCALI -->
+    <section id="tab-dichiarazioni" class="tab-content hidden space-y-6">
+      <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+        <h2 class="text-lg font-bold text-slate-900">Dichiarazioni fiscali: anno d'imposta <span data-anno></span></h2>
+        <p class="text-xs text-slate-500 mt-1">Quello che c'è scritto nelle dichiarazioni e negli elenchi F24 delle cartelle dei documenti, messo accanto ai dati dell'app. L'anno è quello a cui la dichiarazione si riferisce, non quello in cui è stata presentata. «Ricalcola» rilegge i file.</p>
+        <div class="flex flex-wrap gap-2 mt-4">
+          <button type="button" data-dich-sub="soc">Business</button>
+          <button type="button" data-dich-sub="s1">Socio di Maggioranza</button>
+          <button type="button" data-dich-sub="s2">Socio di Minoranza</button>
+        </div>
+      </div>
+      <div id="dich-contenuto" class="space-y-6"></div>
+    </section>
+
     <!-- TAB 9: GUIDA -->
     <section id="tab-guida" class="tab-content hidden space-y-6">
       <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-6">
@@ -1600,6 +1615,7 @@
   <script src="carta-estratto.js"></script>
   <script src="scalare-pdf.js"></script>
   <script src="banca-pdf.js"></script>
+  <script src="documenti-fiscali.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

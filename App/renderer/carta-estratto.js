@@ -374,5 +374,5 @@
     return { estratti, errori };
   }
 
-  window.CartaEstratto = { leggiFile, _interni: { movimentiDaPdf, movimentiDaTabella, righeCsv, importoDa, dataDa, righeDelPdf } };
+  window.CartaEstratto = { leggiFile, _interni: { movimentiDaPdf, movimentiDaTabella, righeCsv, importoDa, dataDa, righeDelPdf, righeXlsx } };
 })();

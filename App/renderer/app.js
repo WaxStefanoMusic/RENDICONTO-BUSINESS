@@ -86,6 +86,7 @@ const STATO_VUOTO = () => ({
   fiscale: {},                 // anno -> { s1/s2: { detr, irpef, inps, com }, irap }: altre detrazioni IRPEF e acconti versati nell'anno
   impostazioni: IMPOSTAZIONI_BASE(),
   sorgenti: { cartelle: [], file: {}, auto: true }, // auto: i file nuovi si registrano senza finestra di controllo; cartelle da cui arrivano i documenti ({ dir, tipo, sotto: con le sottocartelle }) e impronta dei file già letti ('tipo|percorso' -> impronta)
+  documenti: { dich: [], inventari: [], ricevute: [], nonLetti: [], manuali: null }, // dichiarazioni, inventari e ricevute letti dalle cartelle (solo confronto); manuali: anni già inseriti a mano, da non riempire
   strategia: { rinviate: [] }, // tab Strategia Fiscale: id delle fatture emesse per lavori dell'anno dopo (solo per il confronto)
   descrizioni: {},             // descrizioni dei riquadri cambiate a mano: 'tab|testo originale senza cifre' -> nuovo testo, con le cifre come segnaposto
   entrate: [],                 // tipo 'Fattura' → Fatture emesse, 'Corrispettivi' → Corrispettivi
@@ -167,6 +168,8 @@ function normalizza(s) {
   st.acquisti = (Array.isArray(st.acquisti) ? st.acquisti : []).map((a) => ({ ...a, sezione: sezioneDi(a) }));
   st.parcelle = Array.isArray(st.parcelle) ? st.parcelle : [];
   st.strategia = { rinviate: Array.isArray(st.strategia?.rinviate) ? st.strategia.rinviate : [] };
+  { const d = st.documenti && typeof st.documenti === 'object' ? st.documenti : {}, l = (x) => (Array.isArray(x) ? x : []);
+    st.documenti = { dich: l(d.dich).filter((x) => x && x.righi), inventari: l(d.inventari), ricevute: l(d.ricevute), nonLetti: l(d.nonLetti), manuali: Array.isArray(d.manuali) ? d.manuali : null }; }
   if (typeof st.descrizioni !== 'object' || st.descrizioni === null || Array.isArray(st.descrizioni)) st.descrizioni = {};
   st.regole = Array.isArray(st.regole) ? st.regole.filter((r) => r && r.dest && (r.piva || r.nome)) : [];
   if (typeof st.registroRiepiloghi !== 'object' || st.registroRiepiloghi === null || Array.isArray(st.registroRiepiloghi)) st.registroRiepiloghi = {};
@@ -414,6 +417,11 @@ const TIPI_SORGENTE = {
   carta: { nome: 'Estratti della carta', est: ['pdf', 'zip', 'xlsx', 'xlsm', 'xls', 'csv', 'txt'] },
   scalare: { nome: 'Estratti conto scalare', est: ['pdf', 'zip'] },
   polizze: { nome: 'Polizze e quietanze (PDF)', est: ['pdf', 'zip'] },
+  dich_soc: { nome: 'Dichiarazioni e F24: Business', est: ['pdf'] },
+  dich_s1: { nome: 'Dichiarazioni e F24: Socio di Maggioranza', est: ['pdf'] },
+  dich_s2: { nome: 'Dichiarazioni e F24: Socio di Minoranza', est: ['pdf'] },
+  inventario: { nome: 'Inventario di magazzino (PDF o Excel)', est: ['pdf', 'xlsx', 'xlsm'] },
+  ricevute: { nome: 'Ricevute della quota associativa (PDF)', est: ['pdf'] },
 };
 const cartellaDi = (p) => p.replace(/[\\/][^\\/]*$/, '');
 const dentroCartella = (p, dir) => { const a = p.toLowerCase(), b = dir.toLowerCase().replace(/[\\/]+$/, ''); return a === b || a.startsWith(b + '\\') || a.startsWith(b + '/'); };
@@ -501,7 +509,7 @@ async function rileggiSorgenti() {
   // mai visti ma uguali a una copia già nella cartella dei dati: sono già stati importati
   if (cambiati.some((x) => !x.prima)) {
     const copie = new Set(await window.gestionale.impronteAllegati());
-    for (const x of cambiati) if (!x.prima && copie.has(x.impronta)) { segna([x]); x.gia = true; }
+    for (const x of cambiati) if (!x.prima && !GENERI_DOCUMENTI[x.tipo] && copie.has(x.impronta)) { segna([x]); x.gia = true; }
   }
   const daFare = cambiati.filter((x) => !x.gia);
   const mancanti = scan.mancanti.map((i) => S.cartelle[i].dir);
@@ -578,11 +586,224 @@ async function rileggiSorgenti() {
     if (rs.documenti.some((d) => ['oneri', 'interessi'].some((t) => (t === 'oneri' ? d.oneri : d.interessiDaAddebitare) > 0 && !gia.has(chiaveScalare(d, t))))) conFinestra(voci('scalare'), apriPdfScalare);
     else segna(voci('scalare'));
   }
+  /* Dichiarazioni, elenchi F24, inventari e ricevute: si leggono senza finestra e restano a parte,
+     per il confronto. Un file che il lettore non capisce si segna lo stesso (è nominato nel tab). */
+  let nDoc = 0;
+  for (const [tipo, [genere, sogg]] of Object.entries(GENERI_DOCUMENTI)) for (const x of voci(tipo)) {
+    let r = null;
+    try { r = await window.DocumentiFiscali.leggiFile([x.file], genere); } catch (e) { r = { documenti: [], errori: [{ errore: e.message || String(e) }] }; }
+    const d = r.documenti[0];
+    if (d) { registraDocumentoFiscale(d, x.k, sogg, x.nome); nDoc++; }
+    else { const D = appState.documenti; for (const l of ['dich', 'inventari', 'ricevute', 'nonLetti']) D[l] = D[l].filter((q) => q.k !== x.k); D.nonLetti.push({ k: x.k, sogg, nome: x.nome, errore: (r.errori[0] && r.errori[0].errore) || 'non letto' }); nonLetti.push(x.nome); }
+    segna([x]);
+  }
+  if (nDoc || Object.keys(GENERI_DOCUMENTI).some((t) => voci(t).length)) {
+    const e = applicaDocumentiFiscali(S.auto);
+    note.push(`Dichiarazioni, inventari e ricevute: ${nDoc === 1 ? '1 documento letto' : `${nDoc} documenti letti`}.` + (e.riempiti ? ` ${e.riempiti === 1 ? 'Inserito 1 valore che mancava' : `Inseriti ${e.riempiti} valori che mancavano`}.` : '') +
+      (e.diversi ? ` ${e.diversi === 1 ? '1 valore è diverso da quello dell\'app: non l\'ho cambiato, lo trovi' : `${e.diversi} valori sono diversi da quelli dell'app: non li ho cambiati, li trovi`} nel tab Dichiarazioni Fiscali.` : ''));
+  }
   const unici = [...new Set(nonLetti)];
   if (unici.length) note.push(`${unici.length === 1 ? 'File non letto' : `${unici.length} file non letti`}: ${unici.slice(0, 6).join(', ')}${unici.length > 6 ? '…' : ''}.`);
   if (coda.length && !S.auto) note.push('Ora si aprono le finestre di controllo dei file nuovi: se le chiudi senza registrare, i file tornano al prossimo «Ricalcola».');
   return { note, coda, errore: !!mancanti.length || !!unici.length };
 }
+/* ---------------------------------------------------------------------------
+   Dichiarazioni fiscali, inventario e ricevute letti dalle cartelle dei documenti.
+   Quello che i documenti dicono resta a parte (appState.documenti): i conti usano
+   solo i valori di appState.fiscale. Un valore che manca si riempie da solo negli
+   anni non ancora inseriti a mano; uno diverso si mostra e si cambia solo a mano. */
+const GENERI_DOCUMENTI = { dich_soc: ['dichiarazioni', 'soc'], dich_s1: ['dichiarazioni', 's1'], dich_s2: ['dichiarazioni', 's2'], inventario: ['inventario'], ricevute: ['ricevute'] };
+const NOMI_MODELLO = { irap: 'Modello IRAP', iva: 'Modello IVA', sp: 'Redditi società di persone', pf: 'Redditi persone fisiche', f24: 'Elenco dei versamenti F24' };
+const SOGGETTI_DICH = { soc: 'Business', s1: 'Socio di Maggioranza', s2: 'Socio di Minoranza' };
+let dichSotto = 'soc';
+const vuotoV = (v) => v === '' || v == null;
+// un anno è nei conti dell'app solo se ha delle vendite registrate (come per il saldo INPS dell'anno prima)
+const annoGestito = (a) => appState.entrate.some((x) => annoDi(x.data) === a);
+// importo di un rigo: undefined se manca il documento, null se il rigo è vuoto
+function rigoDich(sogg, modello, anno, cod, i = 0) {
+  const d = appState.documenti.dich.find((x) => x.sogg === sogg && x.modello === modello && x.anno === anno);
+  if (!d) return undefined;
+  const r = d.righi[cod];
+  return r && r.v.length > (i < 0 ? 0 : i) ? r.v.at(i) : null;
+}
+/* Voci delle dichiarazioni. campo: il dato di appState.fiscale[anno] che la voce riempie;
+   calc: il valore calcolato dall'app con cui si confronta; senza nessuno dei due è solo riferimento. */
+const VOCI_DICH = {
+  soc: [
+    { nome: 'Reddito d\'impresa della società', mod: 'sp', rigo: 'RN1', campo: 'soc.reddito' },
+    { nome: 'Ritenute d\'acconto subite', mod: 'sp', rigo: 'RN1', i: 1, campo: 'soc.ritenute' },
+    { nome: 'Ricavi delle vendite', mod: 'irap', rigo: 'IP1', campo: 'chiusura.ricavi' },
+    { nome: 'IRAP dell\'anno', mod: 'irap', rigo: 'IR21', campo: 'soc.irapDich' },
+    { nome: 'Acconti IRAP versati', mod: 'irap', rigo: 'IR25', campo: 'irap' },
+    { nome: 'IRAP a debito', mod: 'irap', rigo: 'IR26' },
+    { nome: 'IRAP a credito', mod: 'irap', rigo: 'IR27' },
+    { nome: 'Volume d\'affari IVA', mod: 'iva', rigo: 'VE50' },
+    { nome: 'IVA a debito', mod: 'iva', rigo: 'VL1' },
+    { nome: 'IVA detraibile', mod: 'iva', rigo: 'VL2' },
+    { nome: 'IVA dovuta nell\'anno', mod: 'iva', rigo: 'VL3' },
+    { nome: 'IVA da versare con la dichiarazione', mod: 'iva', rigo: 'VX1' },
+  ],
+  socio: [
+    { nome: 'Reddito di partecipazione nella società', mod: 'pf', rigo: 'RH14', calc: 'q', calcNome: 'quota del reddito della società' },
+    { nome: 'Ritenute d\'acconto (quota)', mod: 'pf', rigo: 'RH19', calc: 'rit', calcNome: 'quota delle ritenute' },
+    { nome: 'Reddito complessivo', mod: 'pf', rigo: 'RN1' },
+    { nome: 'Oneri deducibili', mod: 'pf', rigo: 'RN3' },
+    { nome: 'Reddito imponibile', mod: 'pf', rigo: 'RN4', calc: 'imponibile', calcNome: 'imponibile usato dall\'app', campo: 'imponibileDich' },
+    { nome: 'IRPEF lorda', mod: 'pf', rigo: 'RN5' },
+    { nome: 'Totale detrazioni', mod: 'pf', rigo: 'RN22' },
+    { nome: 'IRPEF netta', mod: 'pf', rigo: 'RN26', calc: 'irpef', calcNome: 'IRPEF dell\'app', campo: 'saldoIrpef', saldo: true },
+    { nome: 'Ritenute totali', mod: 'pf', rigo: 'RN33' },
+    { nome: 'Credito dell\'anno prima ancora da usare', mod: 'pf', rigo: 'RN36', meno: 'RN37', campo: 'credPrec' },
+    { nome: 'Acconti IRPEF versati', mod: 'pf', rigo: 'RN38', campo: 'irpef' },
+    { nome: 'Acconto addizionale comunale versato', mod: 'pf', rigo: 'RV11', campo: 'com' },
+    { nome: 'IRPEF a debito', mod: 'pf', rigo: 'RN45' },
+    { nome: 'IRPEF a credito', mod: 'pf', rigo: 'RN46' },
+  ],
+};
+// valore dichiarato di una voce (undefined: documento mancante; null: rigo vuoto)
+function valoreVoceDich(v, sogg, anno) {
+  const a = rigoDich(sogg, v.mod, anno, v.rigo, v.i || 0);
+  if (a === undefined) return undefined;
+  if (v.saldo) {      // per l'app il saldo IRPEF è la differenza (RN34) tolti gli acconti (RN38)
+    const d = rigoDich(sogg, 'pf', anno, 'RN34'), acc = rigoDich(sogg, 'pf', anno, 'RN38');
+    return { mostrato: a, perCampo: d == null && a == null ? null : cent((d || 0) - (acc || 0)) };
+  }
+  if (v.meno) { const b = rigoDich(sogg, v.mod, anno, v.meno); return { mostrato: a == null && b == null ? null : cent((a || 0) - (b || 0)) }; }
+  return { mostrato: a };
+}
+const percorsoFiscale = (sogg, campo) => (sogg === 'soc' ? campo : sogg + '.' + campo).split('.');
+function leggiFiscale(anno, percorso) { let o = appState.fiscale[anno]; for (const p of percorso) o = o == null ? undefined : o[p]; return o; }
+function scriviFiscale(anno, percorso, valore) {
+  let o = (appState.fiscale[anno] = appState.fiscale[anno] || {});
+  for (const p of percorso.slice(0, -1)) o = (o[p] = o[p] && typeof o[p] === 'object' ? o[p] : {});
+  o[percorso.at(-1)] = valore;
+}
+const uguali = (a, b) => Math.abs((+a || 0) - (+b || 0)) < 1;     // le dichiarazioni sono in euro interi
+function registraDocumentoFiscale(d, k, sogg, nome) {
+  const D = appState.documenti;
+  for (const l of ['dich', 'inventari', 'ricevute', 'nonLetti']) D[l] = D[l].filter((x) => x.k !== k);
+  if (d.tipo === 'dichiarazione') D.dich.push({ k, sogg, modello: d.modello, anno: d.anno, nome, righi: d.righi });
+  else if (d.tipo === 'f24') D.dich.push({ k, sogg, modello: 'f24', anno: d.anno, nome, titolo: d.titolo, righe: d.righe, totale: d.totale, quadra: d.quadra, righi: {} });
+  else if (d.tipo === 'inventario') D.inventari.push({ k, anno: d.anno, totale: d.totale, articoli: d.articoli, quadra: d.quadra, nome });
+  else if (d.tipo === 'ricevuta') D.ricevute.push({ k, anno: d.anno, data: d.data, numero: d.numero, descr: d.descr, importo: d.importo, nome });
+}
+/* Riempie i valori che mancano (mai quelli già scritti) e conta quelli diversi.
+   Gli anni che avevano già il reddito dichiarato inserito a mano non si toccano. */
+function applicaDocumentiFiscali(riempi) {
+  const D = appState.documenti;
+  if (!Array.isArray(D.manuali)) D.manuali = Object.keys(appState.fiscale).map(Number).filter((a) => !vuotoV(appState.fiscale[a]?.soc?.reddito));
+  let riempiti = 0, diversi = 0;
+  const prova = (anno, percorso, dich, libero) => {
+    if (dich == null || !annoGestito(anno)) return;
+    const ora = leggiFiscale(anno, percorso);
+    if (vuotoV(ora)) { if (riempi && libero && dich !== 0) { scriviFiscale(anno, percorso, dich); riempiti++; } }
+    else if (!uguali(ora, dich)) diversi++;
+  };
+  for (const inv of D.inventari) prova(inv.anno, ['chiusura', 'rimFin'], inv.totale, true);
+  const anni = [...new Set(D.dich.filter((x) => x.modello !== 'f24').map((x) => x.anno))];
+  for (const anno of anni) for (const sogg of ['soc', 's1', 's2']) for (const v of VOCI_DICH[sogg === 'soc' ? 'soc' : 'socio']) {
+    if (!v.campo || v.saldo && D.manuali.includes(anno)) continue;
+    const val = valoreVoceDich(v, sogg, anno);
+    if (val) prova(anno, percorsoFiscale(sogg, v.campo), v.saldo ? val.perCampo : val.mostrato, !D.manuali.includes(anno));
+  }
+  return { riempiti, diversi };
+}
+function disegnaDichiarazioni() {
+  const box = $('dich-contenuto');
+  if (!box) return;
+  const anno = appState.anno, D = appState.documenti, sogg = dichSotto, calc = (risultatiAnno[anno] || {}).dich || {};
+  document.querySelectorAll('[data-dich-sub]').forEach((b) => { b.className = 'px-4 py-2 rounded-xl text-sm font-semibold transition ' + (b.dataset.dichSub === sogg ? 'bg-amber-400 text-slate-900' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'); });
+  const scheda = (titolo, sotto, corpo) => `<div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden"><div class="p-5 border-b border-slate-200"><h3 class="text-base font-bold text-slate-900">${titolo}</h3>${sotto ? `<p class="text-xs text-slate-500">${sotto}</p>` : ''}</div>${corpo}</div>`;
+  const euro = (n) => n == null ? '<span class="text-slate-400">vuoto</span>' : fmtEuro(n);
+  const TH = 'py-3 px-4', TD = 'py-2.5 px-4';
+  const tipoCartella = { soc: 'dich_soc', s1: 'dich_s1', s2: 'dich_s2' }[sogg];
+  const haCartella = appState.sorgenti.cartelle.some((c) => c.tipo === tipoCartella);
+  const docs = D.dich.filter((x) => x.sogg === sogg && (x.modello === 'f24' ? x.righe.some((r) => r.rif === anno) : x.anno === anno));
+  const pezzi = [], gestito = annoGestito(anno);
+  // ---- confronto tra dichiarazione e app
+  const voci = VOCI_DICH[sogg === 'soc' ? 'soc' : 'socio'];
+  const righe = [];
+  const bottone = (campo, valore) => annoGestito(anno) ? ` <button type="button" data-action="dich-usa" data-campo="${campo}" data-val="${valore}" class="ml-2 px-2 py-1 rounded-lg bg-amber-100 text-amber-900 font-semibold hover:bg-amber-200">Usa la dichiarazione</button>` : '';
+  const esito = (dich, app, campo, perCampo) => {
+    if (app === undefined) return '<span class="text-slate-400">solo riferimento</span>';
+    if (vuotoV(app) && !dich) return '<span class="text-slate-400">–</span>';
+    if (!vuotoV(app) && uguali(app, dich)) return '<span class="font-semibold text-emerald-700">✓ combacia</span>';
+    return `<span class="font-semibold text-rose-600">${vuotoV(app) ? 'manca nell\'app' : 'diverso'}</span>` + (campo && perCampo != null ? bottone(campo, perCampo) : '');
+  };
+  for (const v of voci) {
+    const val = valoreVoceDich(v, sogg, anno);
+    if (!val) continue;
+    const campo = v.campo ? percorsoFiscale(sogg, v.campo) : null;
+    let app, nota = '';
+    if (!gestito) app = undefined;
+    else if (v.calc) { app = (sogg === 'soc' ? calc : calc[sogg] || {})[v.calc]; nota = v.calcNome; }
+    else if (campo) { app = leggiFiscale(anno, campo); if (app === undefined) app = ''; nota = 'inserito'; }
+    righe.push(`<tr class="text-slate-700"><td class="${TD}">${esc(v.nome)}</td><td class="${TD} text-slate-400 whitespace-nowrap">${v.rigo}${v.meno ? ' − ' + v.meno : ''}${v.i ? ', col. ' + (v.i + 1) : ''}</td>
+      <td class="${TD} text-right whitespace-nowrap font-semibold text-slate-900">${euro(val.mostrato)}</td>
+      <td class="${TD} text-right whitespace-nowrap">${app === undefined ? '' : vuotoV(app) ? '<span class="text-slate-400">non inserito</span>' : fmtEuro(+app)}${app !== undefined && nota ? `<div class="text-[11px] text-slate-400">${esc(nota)}</div>` : ''}</td>
+      <td class="${TD} text-right whitespace-nowrap">${esito(val.mostrato, app, campo ? campo.join('.') : '', v.saldo ? val.perCampo : val.mostrato)}</td></tr>`);
+  }
+  if (sogg === 'soc') {
+    const redd = rigoDich('soc', 'sp', anno, 'RN1');
+    if (gestito && redd !== undefined && calc.redditoConti != null) righe.splice(1, 0, `<tr class="text-slate-700"><td class="${TD}">Reddito calcolato dall'app dai documenti registrati</td><td class="${TD}"></td><td class="${TD} text-right whitespace-nowrap font-semibold text-slate-900">${euro(redd)}</td>
+      <td class="${TD} text-right whitespace-nowrap">${fmtEuro(calc.redditoConti)}<div class="text-[11px] text-slate-400">calcolato</div></td><td class="${TD} text-right whitespace-nowrap">${esito(redd, calc.redditoConti, '', null)}</td></tr>`);
+    for (const inv of D.inventari.filter((x) => x.anno === anno)) {
+      const app = gestito ? leggiFiscale(anno, ['chiusura', 'rimFin']) : undefined;
+      righe.push(`<tr class="text-slate-700"><td class="${TD}">Magazzino a fine anno (${inv.articoli} articoli${inv.quadra ? ', somma delle righe ✓' : ', la somma delle righe non torna'})</td><td class="${TD} text-slate-400">inventario</td>
+        <td class="${TD} text-right whitespace-nowrap font-semibold text-slate-900">${fmtEuro(inv.totale)}</td><td class="${TD} text-right whitespace-nowrap">${!gestito ? '' : (vuotoV(app) ? '<span class="text-slate-400">non inserito</span>' : fmtEuro(+app)) + '<div class="text-[11px] text-slate-400">inserito</div>'}</td>
+        <td class="${TD} text-right whitespace-nowrap">${esito(inv.totale, !gestito ? undefined : app === undefined ? '' : app, 'chiusura.rimFin', inv.totale)}</td></tr>`);
+    }
+    for (const ric of D.ricevute.filter((x) => x.anno === anno)) {
+      const spesa = appState.acquisti.find((x) => annoDi(x.data) === anno && Math.abs((+x.imponibile || 0) + (+x.iva || 0) - ric.importo) < 0.005 && /associativ|confcommercio|unione/i.test(x.desc || ''));
+      righe.push(`<tr class="text-slate-700"><td class="${TD}">${esc(ric.descr || 'Quota associativa')} (ricevuta n. ${esc(ric.numero)} del ${fmtData(ric.data)})</td><td class="${TD} text-slate-400">ricevuta</td>
+        <td class="${TD} text-right whitespace-nowrap font-semibold text-slate-900">${fmtEuro(ric.importo)}</td><td class="${TD} text-right whitespace-nowrap">${spesa ? fmtEuro((+spesa.imponibile || 0) + (+spesa.iva || 0)) + `<div class="text-[11px] text-slate-400">spesa del ${fmtData(spesa.data)}</div>` : '<span class="text-slate-400">non registrata</span>'}</td>
+        <td class="${TD} text-right whitespace-nowrap">${spesa ? '<span class="font-semibold text-emerald-700">✓ combacia</span>' : '<span class="font-semibold text-rose-600">manca tra le spese</span>'}</td></tr>`);
+    }
+  }
+  if (righe.length) pezzi.push(scheda(`Dichiarato e nell'app: anno d'imposta ${anno}`, `A sinistra quello che c'è scritto nei documenti, a destra quello che usa l'app. Le dichiarazioni sono in euro interi: una differenza sotto 1 € conta come uguale.${!gestito ? ` Il ${anno} non è tra gli anni con vendite registrate nell'app: i documenti sono solo un riferimento.` : ''}${D.manuali && D.manuali.includes(anno) ? ` I dati del ${anno} erano già inseriti a mano: non li cambio da solo.` : ''}`,
+    `<div class="overflow-x-auto"><table class="w-full text-left border-collapse"><thead><tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500"><th class="${TH}">Voce</th><th class="${TH}">Rigo</th><th class="${TH} text-right">Nel documento</th><th class="${TH} text-right">Nell'app</th><th class="${TH} text-right">Esito</th></tr></thead>
+      <tbody class="divide-y divide-slate-100 text-xs sm:text-sm">${righe.join('')}</tbody></table></div>`));
+  // ---- versamenti F24 riferiti all'anno
+  const f24 = [];
+  for (const d of docs.filter((x) => x.modello === 'f24')) for (const r of d.righe) if (r.rif === anno) f24.push(r);
+  f24.sort((a, b) => a.data.localeCompare(b.data));
+  if (f24.length) {
+    const tot = f24.reduce((s, r) => s + Math.round(r.debito * 100), 0) / 100;
+    pezzi.push(scheda(`Versamenti F24 riferiti al ${anno}`, `Dagli elenchi del cassetto fiscale: ${f24.length} ${f24.length === 1 ? 'riga' : 'righe'} con anno di riferimento ${anno}, in qualsiasi anno siano state pagate. Sono un riferimento: non entrano nei conti.`,
+      `<div class="overflow-x-auto max-h-[30rem] overflow-y-auto"><table class="w-full text-left border-collapse"><thead><tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500"><th class="${TH}">Pagato il</th><th class="${TH}">Sezione</th><th class="${TH}">Codice</th><th class="${TH}">Tributo</th><th class="${TH}">Rata</th><th class="${TH} text-right">Importo</th></tr></thead>
+        <tbody id="tbody-dich-f24" class="divide-y divide-slate-100 text-xs sm:text-sm">${f24.map((r) => `<tr class="text-slate-700"><td class="${TD} whitespace-nowrap">${fmtData(r.data)}</td><td class="${TD}">${esc(r.sezione)}</td><td class="${TD} whitespace-nowrap">${esc(r.codice)}</td><td class="${TD}">${esc(r.sezione === 'INPS' ? 'Contributi INPS, posizione ' + r.descr : r.descr)}</td><td class="${TD} whitespace-nowrap">${esc(r.rate)}</td><td class="${TD} text-right whitespace-nowrap font-semibold text-slate-900">${fmtEuro(r.debito)}</td></tr>`).join('')}
+        <tr class="bg-slate-50 font-bold text-slate-900"><td class="${TD}" colspan="5">Totale versato per il ${anno}</td><td class="${TD} text-right whitespace-nowrap">${fmtEuro(tot)}</td></tr></tbody></table></div>`));
+  }
+  // ---- documenti letti e righi compilati
+  const dichAnno = docs.filter((x) => x.modello !== 'f24');
+  const altri = sogg === 'soc' ? [...D.inventari.filter((x) => x.anno === anno).map((x) => ['Inventario di magazzino', x.nome, '']), ...D.ricevute.filter((x) => x.anno === anno).map((x) => ['Ricevuta della quota associativa', x.nome, ''])] : [];
+  const elenco = [...dichAnno.map((x) => [NOMI_MODELLO[x.modello], x.nome, `${Object.keys(x.righi).length} righi compilati`]),
+    ...docs.filter((x) => x.modello === 'f24').map((x) => [NOMI_MODELLO.f24, x.nome, `${x.righe.length} righe, totale ${fmtEuro(x.totale)}${x.quadra ? ' ✓' : ': la somma delle righe non torna'}`]), ...altri];
+  const scartati = D.nonLetti.filter((x) => (x.sogg || 'soc') === sogg);
+  if (elenco.length || scartati.length) pezzi.push(scheda('Documenti letti', 'I file delle cartelle dei documenti che riguardano questo anno.',
+    `<ul class="divide-y divide-slate-100 text-xs sm:text-sm">${elenco.map(([t, n, e]) => `<li class="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5"><span class="font-semibold text-slate-900">${esc(t)}</span><span class="flex-1 min-w-0 truncate text-slate-500" title="${esc(n)}">${esc(n)}</span><span class="text-slate-500">${esc(e)}</span></li>`).join('')}
+      ${scartati.map((x) => `<li class="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5"><span class="font-semibold text-rose-600">Non letto</span><span class="flex-1 min-w-0 truncate text-slate-500" title="${esc(x.nome)}">${esc(x.nome)}</span><span class="text-slate-500">${esc(x.errore)}</span></li>`).join('')}</ul>`));
+  for (const d of dichAnno) {
+    const cod = Object.keys(d.righi);
+    pezzi.push(`<details class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden"><summary class="p-5 cursor-pointer text-sm font-bold text-slate-900">${esc(NOMI_MODELLO[d.modello])} ${d.anno}: tutti i ${cod.length} righi compilati</summary>
+      <div class="overflow-x-auto border-t border-slate-200"><table class="w-full text-left border-collapse"><tbody id="tbody-dich-righi-${esc(d.modello)}" class="divide-y divide-slate-100 text-xs sm:text-sm">${cod.map((c) => `<tr class="text-slate-700"><td class="${TD} font-semibold text-slate-900 whitespace-nowrap">${esc(c)}</td><td class="${TD}">${esc(d.righi[c].d)}</td><td class="${TD} text-right whitespace-nowrap">${d.righi[c].v.map((n) => fmtEuro(n)).join(' &nbsp;·&nbsp; ')}</td></tr>`).join('')}</tbody></table></div></details>`);
+  }
+  if (!pezzi.length) pezzi.push(`<div class="bg-white p-5 rounded-2xl border border-dashed border-slate-300 text-sm text-slate-600">${haCartella
+    ? `Nessun documento del ${anno} per ${esc(SOGGETTI_DICH[sogg])}. Metti i PDF nella cartella e fai clic su «Ricalcola».`
+    : `Per ${esc(SOGGETTI_DICH[sogg])} non c'è ancora una cartella. Vai in Impostazioni → Cartelle dei documenti, scegli il tipo «${esc(TIPI_SORGENTE[tipoCartella].nome)}», aggiungi la cartella e fai clic su «Ricalcola».`}</div>`);
+  box.innerHTML = pezzi.join('');
+}
+document.addEventListener('click', (e) => {
+  const s = e.target.closest('[data-dich-sub]');
+  if (s) { dichSotto = s.dataset.dichSub; disegnaDichiarazioni(); applicaDescrizioni(); return; }
+  const b = e.target.closest('[data-action="dich-usa"]');
+  if (!b) return;
+  const valore = +b.dataset.val, percorso = b.dataset.campo.split('.');
+  if (!Number.isFinite(valore)) return;
+  openConfirmModal('Usare il valore della dichiarazione?', `Nei dati del ${appState.anno} scrivo ${fmtEuro(valore)} al posto di ${vuotoV(leggiFiscale(appState.anno, percorso)) ? 'un campo vuoto' : fmtEuro(+leggiFiscale(appState.anno, percorso))}. I conti dell'anno si aggiornano.`,
+    () => { scriviFiscale(appState.anno, percorso, valore); saveState(); syncControlsFromState(); renderAll(); showToast('Valore aggiornato.'); }, 'Usa la dichiarazione');
+});
+
 function disegnaCartelle() {
   const box = $('cartelle-lista');
   if (!box) return;
@@ -2797,11 +3018,13 @@ function renderAll() {
   });
   risultatiAnno[anno] = { ricavi: ricaviAnno, costi: costiReali, reddito: risultato, irap: impSocieta, irpefAdd: cent(irpefS1 + addS1 + irpefS2 + addS2),
     carico: caricoSoci, netto: utileNettoSoci, pagamenti: pagamentiAnno[anno] || [] };
+  risultatiAnno[anno].dich = { redditoConti: chiusuraUsata ? redditoChiusura : risultatoConti, s1: { q: q1, rit: ritS1, irpef: irpefS1, imponibile: impIrpefS1 }, s2: { q: q2, rit: ritS2, irpef: irpefS2, imponibile: impIrpefS2 } };
   disegnaAvvisiPolizze();
   disegnaBanca();
   disegnaPrelieviSoci();
   if (!profonditaCalcolo && !scenarioRinvio) disegnaScadenziari();
   if (!profonditaCalcolo && !scenarioRinvio) disegnaStrategia(provaRinvio);
+  if (!profonditaCalcolo && !scenarioRinvio) disegnaDichiarazioni();
   ordinaPerData();
   applicaRicerche();
 }

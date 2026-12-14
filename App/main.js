@@ -140,6 +140,75 @@ ipcMain.handle('allegato:apri', async (_e, rel) => {
   const err = await shell.openPath(p);
   return err ? { ok: false, errore: err } : { ok: true };
 });
+/* -------------------------------------------------------------------------
+   Cartelle dei documenti: «Ricalcola» rilegge i file da cui sono nati i dati.
+   La pagina riceve solo l'elenco con l'impronta del contenuto, e può leggere
+   solo i file di quell'elenco.
+   ------------------------------------------------------------------------- */
+const crypto = require('crypto');
+const impronta = (buf) => crypto.createHash('sha1').update(buf).digest('hex');
+const EST_DOCUMENTI = new Set(['xml', 'p7m', 'zip', 'pdf', 'xlsx', 'xlsm', 'xls', 'csv', 'txt']);
+const estDi = (p) => path.extname(p).slice(1).toLowerCase();
+const MAX_FILE = 60 * 1024 * 1024, MAX_ELENCO = 5000;
+const fileElencati = new Set();
+function fileDellaCartella(dir, est, out, livello = 0) {
+  if (livello > 8 || out.length >= MAX_ELENCO) return;
+  let voci = [];
+  try { voci = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
+  for (const v of voci) {
+    const p = path.join(dir, v.name);
+    if (v.isDirectory()) fileDellaCartella(p, est, out, livello + 1);
+    else if (v.isFile() && est.has(estDi(p)) && !v.name.startsWith('~$')) out.push(p);
+  }
+}
+const improntaFile = (p) => {
+  try { return fs.statSync(p).size > MAX_FILE ? null : impronta(fs.readFileSync(p)); } catch (_) { return null; }
+};
+ipcMain.handle('cartella:scegli', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Cartella dei documenti', properties: ['openDirectory'] });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+});
+ipcMain.handle('cartelle:scansiona', async (_e, cartelle) => {
+  const esito = { file: [], mancanti: [] };
+  (cartelle || []).forEach((c, i) => {
+    const dir = String((c && c.dir) || '');
+    if (!dir || !path.isAbsolute(dir) || !fs.existsSync(dir)) { esito.mancanti.push(i); return; }
+    const est = new Set(((c && c.est) || []).filter((x) => EST_DOCUMENTI.has(x)));
+    const trovati = [];
+    fileDellaCartella(dir, est, trovati);
+    for (const p of trovati) {
+      const h = improntaFile(p);
+      if (!h) continue;
+      fileElencati.add(p);
+      esito.file.push({ i, percorso: p, nome: path.basename(p), impronta: h });
+    }
+  });
+  return esito;
+});
+ipcMain.handle('cartelle:leggi', async (_e, p) => {
+  if (!fileElencati.has(p)) return { ok: false };
+  try { return { ok: true, bytes: fs.readFileSync(p) }; } catch (_) { return { ok: false }; }
+});
+// impronte dei file appena importati dall'utente: alla prossima rilettura si sa che sono già dentro
+ipcMain.handle('cartelle:impronte', async (_e, percorsi) =>
+  (percorsi || []).map((p) => (typeof p === 'string' && path.isAbsolute(p) && EST_DOCUMENTI.has(estDi(p)) ? improntaFile(p) : null)));
+// impronte delle copie tenute dall'app: un file uguale a una copia è già stato importato
+ipcMain.handle('allegati:impronte', async () => {
+  const tutti = [];
+  fileDellaCartella(ALLEGATI_DIR, new Set(['xml', 'pdf']), tutti);
+  return tutti.map(improntaFile).filter(Boolean);
+});
+// una copia dei dati prima che «Ricalcola» applichi i file cambiati (le ultime 10)
+ipcMain.handle('copia:prima-di-ricalcola', async () => {
+  try {
+    fs.mkdirSync(COPIE_DIR, { recursive: true });
+    const quando = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    fs.copyFileSync(DATI_FILE, path.join(COPIE_DIR, `prima-di-ricalcola-${quando}.json`));
+    const vecchie = fs.readdirSync(COPIE_DIR).filter((f) => /^prima-di-ricalcola-[\d-]+\.json$/.test(f)).sort();
+    for (const f of vecchie.slice(0, Math.max(0, vecchie.length - 10))) fs.unlinkSync(path.join(COPIE_DIR, f));
+    return true;
+  } catch (_) { return false; }
+});
 // l'XML di una fattura, per mostrarla nell'app
 ipcMain.handle('allegato:leggi', async (_e, rel) => {
   const p = dentroAllegati(rel);

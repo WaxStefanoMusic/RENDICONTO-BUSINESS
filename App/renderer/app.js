@@ -85,6 +85,7 @@ const STATO_VUOTO = () => ({
   inail: {},                   // anno -> premio INAIL annuo dei soci { s1, s2 }
   fiscale: {},                 // anno -> { s1/s2: { detr, irpef, inps, com }, irap }: altre detrazioni IRPEF e acconti versati nell'anno
   impostazioni: IMPOSTAZIONI_BASE(),
+  sorgenti: { cartelle: [], file: {} }, // cartelle da cui arrivano i documenti ({ dir, tipo }) e impronta dei file già letti ('tipo|percorso' -> impronta)
   strategia: { rinviate: [] }, // tab Strategia Fiscale: id delle fatture emesse per lavori dell'anno dopo (solo per il confronto)
   descrizioni: {},             // descrizioni dei riquadri cambiate a mano: 'tab|testo originale senza cifre' -> nuovo testo, con le cifre come segnaposto
   entrate: [],                 // tipo 'Fattura' → Fatture emesse, 'Corrispettivi' → Corrispettivi
@@ -189,29 +190,35 @@ function normalizza(s) {
     const v = +st.creditoIvaPrec || 0;
     st.creditoIvaPrec = v ? { [st.anno]: v } : {};
   }
+  st.sorgenti = { cartelle: ((s && s.sorgenti && s.sorgenti.cartelle) || []).filter((c) => c && c.dir && c.tipo), file: { ...((s && s.sorgenti && s.sorgenti.file) || {}) } };
   st.anno = +st.anno || new Date().getFullYear();
   return st;
 }
 
+let ultimoJsonSuDisco = null;   // per accorgersi se il file dei dati è stato cambiato da fuori
 function loadState() {
   try {
     const raw = DESKTOP ? window.gestionale.leggiDati() : localStorage.getItem(STORAGE_KEY);
+    ultimoJsonSuDisco = raw;
     if (raw) return normalizza(JSON.parse(raw));
   } catch (e) { console.error('Lettura dati non riuscita:', e); }
   return STATO_VUOTO();
 }
 
-let saveTimer = null;
+let saveTimer = null, salvataggioInAttesa = false;
 function saveState() {
   clearTimeout(saveTimer);
+  salvataggioInAttesa = true;
   saveTimer = setTimeout(salvaSubito, 200);
 }
 function salvaSubito() {
   clearTimeout(saveTimer);
+  salvataggioInAttesa = false;
   const json = JSON.stringify(appState, null, 2);
   try {
     if (DESKTOP) window.gestionale.scriviDati(json);
     else localStorage.setItem(STORAGE_KEY, json);
+    ultimoJsonSuDisco = json;
   } catch (e) { showToast('Salvataggio non riuscito: ' + e.message, true); }
 }
 window.addEventListener('beforeunload', salvaSubito);
@@ -254,14 +261,14 @@ function scadenza(anno, mese, giorno) {
 // Notifiche e conferme
 // ---------------------------------------------------------------------------
 let toastTimer = null;
-function showToast(msg, isError = false) {
+function showToast(msg, isError = false, durata = 3500) {
   const t = $('toast');
   $('toast-icon').textContent = isError ? '!' : '✓';
   $('toast-icon').className = isError ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold';
   $('toast-msg').textContent = msg;
   t.classList.remove('hidden'); t.classList.add('flex');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.classList.add('hidden'); t.classList.remove('flex'); }, 3500);
+  toastTimer = setTimeout(() => { t.classList.add('hidden'); t.classList.remove('flex'); }, durata);
 }
 
 const apri = (el) => { el.classList.remove('hidden'); el.classList.add('flex'); };
@@ -347,15 +354,185 @@ async function exportDataJSON() {
   showToast('Backup scaricato.');
 }
 
-/* Pulsante «Ricalcola» della dashboard: rilegge e sistema tutti i dati come
-   all'apertura dell'app, poi rifà tutti i conti di tutti i tab */
+/* Pulsante «Ricalcola» della dashboard: rilegge tutto da capo.
+   1. il file dei dati sul disco, se è stato cambiato da fuori mentre l'app era aperta;
+   2. le fatture elettroniche copiate nella cartella dei dati (totali e rate);
+   3. i file delle cartelle dei documenti: quelli nuovi o cambiati, anche con lo
+      stesso nome, ripassano dalla loro importazione;
+   poi rifà tutti i conti di tutti i tab. */
+let ricalcoloInCorso = false;
 async function ricalcolaTutto() {
-  salvaSubito();
-  appState = normalizza(JSON.parse(JSON.stringify(appState)));
-  await completaTotaliXml();
-  await completaRateXml();
-  syncControlsFromState(); renderAll(); salvaSubito();
-  showToast('Conti ricalcolati in tutti i tab.');
+  if (ricalcoloInCorso) return;
+  ricalcoloInCorso = true;
+  const note = [];
+  let esito = null;
+  try {
+    showToast('Rilettura di dati e file…');
+    if (salvataggioInAttesa) salvaSubito();
+    if (DESKTOP) {
+      const disco = window.gestionale.leggiDati();
+      if (disco && disco !== ultimoJsonSuDisco) {
+        try { appState = normalizza(JSON.parse(disco)); ultimoJsonSuDisco = disco; note.push('Dati riletti dal disco: erano cambiati.'); }
+        catch (_) { note.push('Il file dei dati sul disco non si legge: ho tenuto i dati aperti.'); }
+      }
+    }
+    appState = normalizza(JSON.parse(JSON.stringify(appState)));
+    const corrette = (await completaTotaliXml(true)) + (await completaRateXml(true));
+    if (corrette) note.push(`${corrette === 1 ? 'Aggiornata 1 fattura' : `Aggiornate ${corrette} fatture`} dai file XML.`);
+    if (DESKTOP) { esito = await rileggiSorgenti(); note.push(...esito.note); }
+    syncControlsFromState(); popolaAnni(); renderAll(); salvaSubito();
+    showToast('Conti ricalcolati in tutti i tab. ' + note.join(' '), !!(esito && esito.errore), 12000);
+    // i file con una finestra di controllo si aprono uno alla volta, dopo i conti
+    for (const passo of (esito ? esito.coda : [])) { await passo(); await importChiusi(); }
+  } catch (e) { showToast('Ricalcolo non riuscito: ' + e.message, true); }
+  ricalcoloInCorso = false;
+}
+
+/* ---------------------------------------------------------------------------
+   Cartelle dei documenti. Ogni importazione ricorda la cartella del file e
+   l'impronta del suo contenuto; «Ricalcola» rilegge le cartelle e ripassa
+   dall'importazione solo i file nuovi o con il contenuto cambiato. */
+const TIPI_SORGENTE = {
+  xml: { nome: 'Fatture elettroniche (XML)', est: ['xml', 'p7m', 'zip'] },
+  corrispettivi: { nome: 'Registro Corrispettivi (PDF)', est: ['pdf'] },
+  banca: { nome: 'Estratti conto e liste movimenti', est: ['pdf', 'zip'] },
+  carta: { nome: 'Estratti della carta', est: ['pdf', 'zip', 'xlsx', 'xlsm', 'xls', 'csv', 'txt'] },
+  scalare: { nome: 'Estratti conto scalare', est: ['pdf', 'zip'] },
+  polizze: { nome: 'Polizze e quietanze (PDF)', est: ['pdf', 'zip'] },
+};
+const cartellaDi = (p) => p.replace(/[\\/][^\\/]*$/, '');
+const dentroCartella = (p, dir) => { const a = p.toLowerCase(), b = dir.toLowerCase().replace(/[\\/]+$/, ''); return a === b || a.startsWith(b + '\\') || a.startsWith(b + '/'); };
+function aggiungiCartella(tipo, dir) {
+  const c = appState.sorgenti.cartelle;
+  if (!dir || !TIPI_SORGENTE[tipo] || c.some((x) => x.tipo === tipo && dentroCartella(dir, x.dir))) return false;
+  appState.sorgenti.cartelle = c.filter((x) => !(x.tipo === tipo && dentroCartella(x.dir, dir)));   // una cartella più grande assorbe le sue sottocartelle
+  appState.sorgenti.cartelle.push({ dir, tipo });
+  return true;
+}
+/* File scelti o trascinati dall'utente: si ricordano cartella e impronta.
+   I file che arrivano dalla rilettura non hanno percorso e qui non contano. */
+async function ricordaOrigine(tipo, lista) {
+  if (!DESKTOP || !window.gestionale.percorsoFile) return;
+  try {
+    const percorsi = [...lista].map((f) => window.gestionale.percorsoFile(f)).filter(Boolean);
+    if (!percorsi.length) return;
+    for (const p of percorsi) aggiungiCartella(tipo, cartellaDi(p));
+    const impronte = await window.gestionale.impronteFile(percorsi);
+    percorsi.forEach((p, i) => { if (impronte[i]) appState.sorgenti.file[tipo + '|' + p] = impronte[i]; });
+    saveState();
+  } catch (_) { /* ricordare l'origine è un di più: non blocca l'importazione */ }
+}
+const MODALI_IMPORT = ['import-modal', 'pdfc-modal', 'popdf-modal', 'carta-modal', 'scalare-modal'];
+const importAperto = () => MODALI_IMPORT.some((id) => $(id) && !$(id).classList.contains('hidden'));
+// aspetta che l'utente abbia chiuso la finestra di controllo (e quella che a volte la segue)
+async function importChiusi() {
+  const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
+  for (let fermi = 0; fermi < 2;) { await pausa(350); fermi = importAperto() ? 0 : fermi + 1; }
+}
+/* Una fattura già registrata il cui file è stato cambiato: si aggiornano solo i
+   dati che vengono dal file (data, importi, totale, rate) e la copia dell'XML.
+   Restano id, tab, categoria e tutto quello che è stato scelto nell'app. */
+async function aggiornaVoceDaXml(f, chiave) {
+  const s = NOTE_CREDITO.has(f.tipoDoc) ? -1 : 1;
+  let cambiata = false;
+  const metti = (v, campi) => { for (const [k, val] of Object.entries(campi)) if (JSON.stringify(v[k]) !== JSON.stringify(val)) { v[k] = val; cambiata = true; } };
+  const e = appState.entrate.find((x) => x.xml === chiave), p = appState.parcelle.find((x) => x.xml === chiave), a = appState.acquisti.find((x) => x.xml === chiave);
+  if (e) metti(e, { data: f.data, totale: s * f.totale, imponibile: s * f.imponibile, iva: s * f.iva });
+  if (p) {
+    const cassa = f.cassa ? f.cassa.importo : 0;
+    const esenti = f.riepiloghi.filter((x) => (x.natura || '').startsWith('N1')).reduce((t, x) => t + x.imponibile, 0);
+    const imponibileIva = f.riepiloghi.filter((x) => !(x.natura || '').startsWith('N1')).reduce((t, x) => t + x.imponibile, 0);
+    metti(p, { data: f.data, onorario: s * Math.max(0, imponibileIva - cassa), cassaPct: f.cassa ? f.cassa.aliquota : 0, esenti: s * esenti, rate: rateDaXml(f.tipoDoc, f.scadenze) });
+  }
+  if (a) metti(a, { data: f.data, imponibile: s * f.imponibile, iva: a.provenienza !== 'IT' || a.sezione === 'polizze' ? 0 : s * f.iva,
+    totaleDoc: totalePagato(f.tipoDoc, s * f.totale), rate: rateDaXml(f.tipoDoc, f.scadenze) });
+  const v = e || p || a;
+  if (v && f.grezzo) { const copia = await conservaXml({ f, chiave }); if (copia) Object.assign(v, copia); }
+  return cambiata;
+}
+async function rileggiSorgenti() {
+  const S = appState.sorgenti, note = [], coda = [];
+  if (!S.cartelle.length) return { note: ['Nessuna cartella dei documenti da rileggere: si aggiungono a ogni importazione, o dalle Impostazioni.'], coda };
+  const scan = await window.gestionale.scansionaCartelle(S.cartelle.map((c) => ({ dir: c.dir, est: TIPI_SORGENTE[c.tipo].est })));
+  const cambiati = [];
+  for (const f of scan.file) {
+    const tipo = S.cartelle[f.i].tipo, k = tipo + '|' + f.percorso;
+    if (S.file[k] !== f.impronta) cambiati.push({ ...f, tipo, k, prima: S.file[k] });
+  }
+  // mai visti ma uguali a una copia già nella cartella dei dati: sono già stati importati
+  if (cambiati.some((x) => !x.prima)) {
+    const copie = new Set(await window.gestionale.impronteAllegati());
+    for (const x of cambiati) if (!x.prima && copie.has(x.impronta)) { S.file[x.k] = x.impronta; x.gia = true; }
+  }
+  const daFare = cambiati.filter((x) => !x.gia);
+  const mancanti = scan.mancanti.map((i) => S.cartelle[i].dir);
+  note.push(`Controllati ${scan.file.length} file in ${S.cartelle.length - mancanti.length} ${S.cartelle.length - mancanti.length === 1 ? 'cartella' : 'cartelle'}: ${daFare.length ? (daFare.length === 1 ? '1 nuovo o cambiato' : `${daFare.length} nuovi o cambiati`) : 'nessuno nuovo o cambiato'}.`);
+  if (mancanti.length) note.push(`${mancanti.length === 1 ? 'Cartella non trovata' : 'Cartelle non trovate'}: ${mancanti.join(', ')} (i dati già registrati restano).`);
+  if (!daFare.length) return { note, coda, errore: !!mancanti.length };
+  await window.gestionale.copiaPrimaDiRicalcola();
+  const perTipo = {};
+  for (const x of daFare) {
+    const r = await window.gestionale.leggiSorgente(x.percorso);
+    if (!r || !r.ok) continue;
+    x.file = new File([new Uint8Array(r.bytes)], x.nome);
+    (perTipo[x.tipo] = perTipo[x.tipo] || []).push(x);
+    S.file[x.k] = x.impronta;
+  }
+  const file = (tipo, filtro = () => true) => (perTipo[tipo] || []).filter(filtro).map((x) => x.file);
+  const letti = async (lettore, lista) => { try { return lista.length ? await lettore.leggiFile(lista) : null; } catch (_) { return null; } };
+
+  // conto in banca: i movimenti nuovi si aggiungono, quelli già presenti si contano una volta sola
+  const rb = await letti(window.BancaPDF, file('banca'));
+  if (rb && rb.documenti.length) {
+    const n = await registraDocumentiBanca(rb.documenti, [], true);
+    note.push(`Conto in banca: ${n === 1 ? '1 movimento nuovo' : `${n} movimenti nuovi`}.`);
+  }
+  // fatture elettroniche: quelle già registrate con il file cambiato si aggiornano, le nuove si propongono
+  let aggiornate = 0, nuove = 0;
+  for (const modificati of [true, false]) {
+    const rx = await letti(window.FatturaPA, file('xml', (x) => !!x.prima === modificati));
+    if (!rx) continue;
+    const presenti = giaPresenti();
+    for (const f of rx.fatture) {
+      const chiave = chiaveFattura(f);
+      if (!presenti.has(chiave)) nuove++;
+      else if (modificati && await aggiornaVoceDaXml(f, chiave)) aggiornate++;
+    }
+  }
+  if (aggiornate) note.push(`${aggiornate === 1 ? 'Aggiornata 1 fattura' : `Aggiornate ${aggiornate} fatture`} con il file cambiato.`);
+  if (nuove) { note.push(`${nuove === 1 ? '1 fattura nuova' : `${nuove} fatture nuove`} da controllare.`); coda.push(() => apriImport(file('xml'), '')); }
+  // gli altri documenti hanno una finestra di controllo: si apre solo se c'è qualcosa di nuovo
+  const rc = await letti(window.CorrispettiviPDF, file('corrispettivi'));
+  if (rc && rc.documenti.length) coda.push(() => apriPdfCorrispettivi(file('corrispettivi')));
+  const rp = await letti(window.PolizzePDF, file('polizze'));
+  if (rp && (rp.documenti.some((d) => !giaRegistrata(d)) || (rp.altri || []).length)) coda.push(() => apriPdfPolizze(file('polizze')));
+  const rk = await letti(window.CartaEstratto, file('carta'));
+  if (rk && rk.estratti.length) coda.push(() => apriEstrattoCarta(file('carta')));
+  const rs = await letti(window.ScalarePDF, file('scalare'));
+  if (rs) {
+    const gia = new Set(vociScalare().map((x) => x.scalare && x.scalare.k).filter(Boolean));
+    if (rs.documenti.some((d) => ['oneri', 'interessi'].some((t) => (t === 'oneri' ? d.oneri : d.interessiDaAddebitare) > 0 && !gia.has(chiaveScalare(d, t))))) coda.push(() => apriPdfScalare(file('scalare')));
+  }
+  if (coda.length) note.push('Ora si aprono le finestre di controllo dei file nuovi.');
+  return { note, coda, errore: !!mancanti.length };
+}
+function disegnaCartelle() {
+  const box = $('cartelle-lista');
+  if (!box) return;
+  $('cartelle-sezione').classList.toggle('hidden', !DESKTOP);
+  const c = appState.sorgenti.cartelle;
+  box.innerHTML = c.length ? `<ul class="divide-y divide-slate-100 border border-slate-200 rounded-xl">${c.map((x, i) => `<li class="flex items-center gap-3 px-3 py-2 text-xs">
+      <span class="shrink-0 px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">${esc(TIPI_SORGENTE[x.tipo] ? TIPI_SORGENTE[x.tipo].nome : x.tipo)}</span>
+      <span class="flex-1 min-w-0 truncate text-slate-700" title="${esc(x.dir)}">${esc(x.dir)}</span>
+      <button type="button" data-action="cartella-togli" data-i="${i}" class="shrink-0 px-2 py-1 rounded-lg text-rose-600 hover:bg-rose-50 font-semibold">Togli</button></li>`).join('')}</ul>`
+    : '<p class="text-xs text-slate-400">Nessuna cartella: si aggiungono da sole quando importi un file.</p>';
+  if (!$('cartella-tipo').options.length) $('cartella-tipo').innerHTML = Object.entries(TIPI_SORGENTE).map(([k, v]) => `<option value="${k}">${esc(v.nome)}</option>`).join('');
+}
+async function scegliCartellaDocumenti() {
+  const dir = await window.gestionale.scegliCartella();
+  if (!dir) return;
+  showToast(aggiungiCartella($('cartella-tipo').value, dir) ? 'Cartella aggiunta: verrà riletta a ogni «Ricalcola».' : 'Questa cartella c\'è già.');
+  saveState(); disegnaCartelle();
 }
 
 function applicaBackup(testo) {
@@ -412,7 +589,7 @@ $('set-s1-quota').addEventListener('input', aggiornaQuotaS2Form);
 function openSettings() {
   for (const [id, k] of CAMPI_IMP) $(id).value = imp()[k] ?? '';
   aggiornaQuotaS2Form();
-  disegnaRegole();
+  disegnaRegole(); disegnaCartelle();
   // al primo avvio non si può chiudere senza salvare: servono i dati veri
   document.querySelectorAll('[data-action="close-settings"]').forEach((b) => b.classList.toggle('hidden', !imp().configurate));
   apri($('settings-modal'));
@@ -500,6 +677,8 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'ricalcola': ricalcolaTutto(); break;
+    case 'cartella-aggiungi': scegliCartellaDocumenti(); break;
+    case 'cartella-togli': appState.sorgenti.cartelle.splice(+a.dataset.i, 1); saveState(); disegnaCartelle(); break;
     case 'banca-spiega': {
       const id = a.dataset.id, campo = document.querySelector(`[data-spiega-testo="${id}"]`);
       appState.banca.spiegati = { ...(appState.banca.spiegati || {}), [id]: (campo && campo.value.trim()) || 'Controllata: non è una spesa da registrare.' };
@@ -1065,6 +1244,7 @@ $('xml-input').addEventListener('change', (e) => {
 });
 
 async function apriImport(lista, contesto) {
+  ricordaOrigine('xml', lista);
   showToast(`Lettura di ${lista.length} file…`);
   let r;
   try { r = await window.FatturaPA.leggiFile(lista); }
@@ -1322,6 +1502,7 @@ function vociDelMese(m, allegato, primoId) {
 }
 
 async function apriPdfCorrispettivi(lista) {
+  ricordaOrigine('corrispettivi', lista);
   showToast(`Lettura di ${lista.length} PDF…`);
   let r;
   try { r = await window.CorrispettiviPDF.leggiFile(lista); }
@@ -3912,6 +4093,7 @@ const giaRegistrata = (d) => polizze().find((x) => d.numero && x.numero && normN
   && (x.dal || '') === (d.dal || '') && (x.al || '') === (d.al || ''));
 
 async function apriPdfPolizze(lista, xmlDiretti = []) {
+  ricordaOrigine('polizze', lista);
   showToast(`Lettura di ${lista.length} ${lista.length === 1 ? 'file' : 'file'}…`);
   let r;
   try { r = await window.PolizzePDF.leggiFile(lista); }
@@ -4252,6 +4434,7 @@ document.addEventListener('change', (e) => {
 let caricamentoCarta = null;
 
 async function apriEstrattoCarta(lista) {
+  ricordaOrigine('carta', lista);
   showToast(`Lettura di ${lista.length === 1 ? '1 file' : `${lista.length} file`}…`);
   let r;
   try { r = await window.CartaEstratto.leggiFile(lista); }
@@ -4531,6 +4714,7 @@ function riquadriScalare(lista, filtrata) {
 let caricamentoScalare = null;
 
 async function apriPdfScalare(lista) {
+  ricordaOrigine('scalare', lista);
   showToast(`Lettura di ${lista.length === 1 ? '1 file' : `${lista.length} file`}…`);
   let r;
   try { r = await window.ScalarePDF.leggiFile(lista); }
@@ -4935,10 +5119,10 @@ function speseDaBanca(anno) {
 
 /* Le fatture registrate prima della 2.21.2 non hanno il totale del documento:
    si legge una volta sola dal loro file XML */
-async function completaTotaliXml() {
+async function completaTotaliXml(tutte = false) {
   let n = 0;
   for (const a of appState.acquisti) {
-    if (!a.xml || a.totaleDoc !== undefined) continue;   // null = già letto, autofattura
+    if (!a.xml || (!tutte && a.totaleDoc !== undefined)) continue;   // null = già letto, autofattura
     try {
       let testo = a.xmlTesto || null;
       if (!testo && a.xmlFile && DESKTOP) {
@@ -4947,8 +5131,8 @@ async function completaTotaliXml() {
       }
       if (!testo) continue;
       const d = window.FatturaPA.dettaglio(testo, a.xmlCorpo || 0);
-      if (d.totale == null) { a.totaleDoc = null; n++; continue; }
-      a.totaleDoc = totalePagato(d.tipoDoc, (NOTE_CREDITO.has(d.tipoDoc) ? -1 : 1) * d.totale); n++;
+      const nuovo = d.totale == null ? null : totalePagato(d.tipoDoc, (NOTE_CREDITO.has(d.tipoDoc) ? -1 : 1) * d.totale);
+      if (a.totaleDoc !== nuovo) { a.totaleDoc = nuovo; n++; }
     } catch (e) { /* file mancante o illeggibile: resta il confronto con imponibile + IVA */ }
   }
   if (n) { saveState(); renderAll(); }
@@ -4962,10 +5146,10 @@ const rateDaXml = (tipoDoc, scadenze) => NOTE_CREDITO.has(tipoDoc) ? [] :
   (scadenze || []).filter((r) => r.data && r.importo > 0).map((r) => ({ s: r.data, i: cent(r.importo), m: r.modalita || '' }));
 /* Le fatture registrate prima della 2.22.43 non hanno le rate: si leggono una
    volta sola dal loro file XML */
-async function completaRateXml() {
+async function completaRateXml(tutte = false) {
   let n = 0;
   for (const a of [...appState.acquisti, ...appState.parcelle]) {
-    if (!a.xml || a.rate !== undefined) continue;
+    if (!a.xml || (!tutte && a.rate !== undefined)) continue;
     try {
       let testo = a.xmlTesto || null;
       if (!testo && a.xmlFile && DESKTOP) {
@@ -4974,7 +5158,8 @@ async function completaRateXml() {
       }
       if (!testo) continue;
       const d = window.FatturaPA.dettaglio(testo, a.xmlCorpo || 0);
-      a.rate = rateDaXml(d.tipoDoc, d.pagamenti.flatMap((p) => p.rate.map((r) => ({ data: r.scadenza, importo: r.importo, modalita: r.modalita })))); n++;
+      const nuove = rateDaXml(d.tipoDoc, d.pagamenti.flatMap((p) => p.rate.map((r) => ({ data: r.scadenza, importo: r.importo, modalita: r.modalita }))));
+      if (JSON.stringify(a.rate) !== JSON.stringify(nuove)) { a.rate = nuove; n++; }
     } catch (e) { /* file mancante o illeggibile: la fattura resta fuori dallo scadenziario */ }
   }
   if (n) { saveState(); renderAll(); }
@@ -5255,6 +5440,7 @@ function riquadriBanca(lista, filtrata) {
 
 // --- caricamento dei PDF ---
 async function apriPdfBanca(lista) {
+  ricordaOrigine('banca', lista);
   showToast(`Lettura di ${lista.length === 1 ? '1 file' : `${lista.length} file`}…`);
   let r;
   try { r = await window.BancaPDF.leggiFile(lista); }
@@ -5263,7 +5449,7 @@ async function apriPdfBanca(lista) {
   await registraDocumentiBanca(r.documenti, r.errori);
 }
 
-async function registraDocumentiBanca(documenti, errori = []) {
+async function registraDocumentiBanca(documenti, errori = [], silenzioso = false) {
   // prima le liste movimenti (le più complete), poi gli estratti, dal più vecchio
   documenti.sort((a, b) => (a.tipo === b.tipo ? 0 : a.tipo === 'lista' ? -1 : 1) || (a.dal || '').localeCompare(b.dal || ''));
   const stato = statoBancaPdf(), primaN = stato.movimenti.length;
@@ -5282,6 +5468,7 @@ async function registraDocumentiBanca(documenti, errori = []) {
   }
   appState.banca = { documenti: stato.documenti, movimenti: stato.movimenti.map(({ importo, ...m }) => ({ ...m, c: importo })), spiegati: appState.banca.spiegati || {} };
   saveState();
+  if (silenzioso) return stato.movimenti.length - primaN;   // dalla rilettura delle cartelle: conti e messaggio li fa «Ricalcola»
   const ultimo = stato.movimenti.reduce((a, m) => (m.data > a ? m.data : a), '');
   popolaAnni();
   if (ultimo && annoDi(ultimo) !== appState.anno) cambiaAnnoRicerca(annoDi(ultimo)); else renderAll();

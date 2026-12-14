@@ -178,7 +178,7 @@
           const fin = tutti(corpo, 'DataFinePeriodo').map((x) => x.textContent.trim()).filter(Boolean).sort();
           return ini.length || fin.length ? { dal: ini[0] || '', al: fin[fin.length - 1] || '' } : null;
         })(),
-        scadenze: tutti(corpo, 'DettaglioPagamento').map((d) => ({ data: val(d, 'DataScadenzaPagamento'), importo: num(val(d, 'ImportoPagamento')) })).filter((s) => s.data),
+        scadenze: tutti(corpo, 'DettaglioPagamento').map((d) => ({ data: val(d, 'DataScadenzaPagamento'), importo: num(val(d, 'ImportoPagamento')), modalita: val(d, 'ModalitaPagamento') })).filter((s) => s.data),
       };
     });
   }

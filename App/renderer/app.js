@@ -353,6 +353,7 @@ async function ricalcolaTutto() {
   salvaSubito();
   appState = normalizza(JSON.parse(JSON.stringify(appState)));
   await completaTotaliXml();
+  await completaRateXml();
   syncControlsFromState(); renderAll(); salvaSubito();
   showToast('Conti ricalcolati in tutti i tab.');
 }
@@ -1182,7 +1183,7 @@ async function confermaImport() {
         id: id++, data: f.data, desc: `${f.cedente.nome} - ${nc}n. ${f.numero}`,
         regime: f.cedente.regime === 'RF19' ? 'forfettario' : 'ordinario',
         onorario: s * Math.max(0, imponibileIva - cassa), cassaPct: f.cassa ? f.cassa.aliquota : 0, esenti: s * esenti,
-        pagamento: '', ritenutaVersata: false, xml: r.chiave, cp, ...fileXml,
+        pagamento: '', ritenutaVersata: false, xml: r.chiave, cp, ...fileXml, rate: rateDaXml(f.tipoDoc, f.scadenze),
       });
     } else {
       const rc = r.provenienza !== 'IT';
@@ -1190,7 +1191,7 @@ async function confermaImport() {
         id: id++, data: f.data, desc: `${f.cedente.nome} - ${nc}n. ${f.numero}`,
         provenienza: r.provenienza, categoria: r.categoria,
         imponibile: s * f.imponibile, iva: rc ? 0 : s * f.iva,
-        sezione: r.dest, xml: r.chiave, cp, ...fileXml,
+        sezione: r.dest, xml: r.chiave, cp, ...fileXml, rate: rateDaXml(f.tipoDoc, f.scadenze),
         totaleDoc: totalePagato(f.tipoDoc, s * f.totale),   // il totale scritto nella fattura: è quello che si paga (può avere arrotondamenti)
         ...(r.dest === 'polizze' ? { compagnia: f.cedente.nome, dal: (f.periodo && f.periodo.dal) || '', al: (f.periodo && f.periodo.al) || '', categoria: catPolizza(r.categoria), iva: 0 } : {}),
         ...(r.dest === 'fornitori' && r.provenienza !== 'IT' ? { sezioneManuale: true } : {}),
@@ -2548,6 +2549,7 @@ function renderAll() {
   disegnaAvvisiPolizze();
   disegnaBanca();
   disegnaPrelieviSoci();
+  if (!profonditaCalcolo && !scenarioRinvio) disegnaScadenziari();
   if (!profonditaCalcolo && !scenarioRinvio) disegnaStrategia(provaRinvio);
   ordinaPerData();
   applicaRicerche();
@@ -3064,7 +3066,7 @@ function importiDi(tipo, x) {
 function convertiVoce(tipo, x, dest, opz = {}) {
   const cp = controparteDi(tipo, x);
   const base = { id: x.id, data: x.data, desc: x.desc };
-  for (const k of ['xml', 'xmlFile', 'xmlCorpo', 'xmlTesto', 'allegato', 'prof', 'totaleDoc']) if (x[k] != null) base[k] = x[k];
+  for (const k of ['xml', 'xmlFile', 'xmlCorpo', 'xmlTesto', 'allegato', 'prof', 'totaleDoc', 'rate']) if (x[k] != null) base[k] = x[k];
   if (cp) base.cp = cp;
   // i dati del professionista restano da parte, per un eventuale ritorno
   if (tipo === 'parcella') {
@@ -4942,6 +4944,107 @@ async function completaTotaliXml() {
   return n;
 }
 
+/* ---------------------------------------------------------------------------
+   Scadenziario: le rate scritte nelle fatture elettroniche (data, importo e
+   modalità di pagamento), divise tra RiBa e SDD e confrontate con il conto. */
+const rateDaXml = (tipoDoc, scadenze) => NOTE_CREDITO.has(tipoDoc) ? [] :
+  (scadenze || []).filter((r) => r.data && r.importo > 0).map((r) => ({ s: r.data, i: cent(r.importo), m: r.modalita || '' }));
+/* Le fatture registrate prima della 2.22.43 non hanno le rate: si leggono una
+   volta sola dal loro file XML */
+async function completaRateXml() {
+  let n = 0;
+  for (const a of [...appState.acquisti, ...appState.parcelle]) {
+    if (!a.xml || a.rate !== undefined) continue;
+    try {
+      let testo = a.xmlTesto || null;
+      if (!testo && a.xmlFile && DESKTOP) {
+        const r = await window.gestionale.leggiAllegato(a.xmlFile);
+        if (r && r.ok) testo = window.FatturaPA.testoXml(new Uint8Array(r.bytes));
+      }
+      if (!testo) continue;
+      const d = window.FatturaPA.dettaglio(testo, a.xmlCorpo || 0);
+      a.rate = rateDaXml(d.tipoDoc, d.pagamenti.flatMap((p) => p.rate.map((r) => ({ data: r.scadenza, importo: r.importo, modalita: r.modalita })))); n++;
+    } catch (e) { /* file mancante o illeggibile: la fattura resta fuori dallo scadenziario */ }
+  }
+  if (n) { saveState(); renderAll(); }
+  return n;
+}
+const MODI_RIBA = new Set(['MP12']), MODI_SDD = new Set(['MP09', 'MP10', 'MP11', 'MP16', 'MP19', 'MP20', 'MP21']);
+const tipoRata = (m) => MODI_RIBA.has(m) ? 'riba' : MODI_SDD.has(m) ? 'sdd' : 'altro';
+
+function disegnaScadenziari() {
+  const anno = appState.anno;
+  const ultima = movBanca().map((m) => m.data).sort().pop() || '';
+  // tutte le rate RiBa e SDD, in ordine di scadenza: ognuna cerca il suo addebito sul conto
+  const docs = [...appState.acquisti.map((x) => ({ x, tab: x.sezione === 'spese' ? 'acquisti' : x.sezione })), ...appState.parcelle.map((x) => ({ x, tab: 'commercialista' }))]
+    .filter((d) => Array.isArray(d.x.rate) && d.x.rate.length);
+  const rate = docs.flatMap((d) => d.x.rate.map((r, n) => ({ ...r, tipo: tipoRata(r.m), doc: d.x, tab: d.tab, n: n + 1, di: d.x.rate.length }))).sort((a, b) => a.s.localeCompare(b.s));
+  const usati = new Set(), giorni = (a, b) => Math.round((new Date(a) - new Date(b)) / 864e5);
+  const addebiti = { riba: movBanca().filter((m) => m.c < 0 && /EFFETTO|RI\.?BA\b/i.test(m.descrizione) && !/RIBA PER N\.\s*\d+/i.test(m.descrizione) && !/^COMMISSION/i.test(m.descrizione)),
+    sdd: movBanca().filter((m) => m.c < 0 && /\bSDD\b|ADDEBIT\w* PREAUTORIZZAT/i.test(m.descrizione) && !/^COMMISSION/i.test(m.descrizione)) };
+  for (const r of rate) {
+    if (r.tipo === 'altro') continue;
+    // stesso importo al centesimo, addebitato tra 7 giorni prima e 20 dopo la scadenza
+    const c = addebiti[r.tipo].filter((m) => !usati.has(m.id) && -m.c === Math.round(r.i * 100) && giorni(m.data, r.s) >= -7 && giorni(m.data, r.s) <= 20)
+      .sort((a, b) => Math.abs(giorni(a.data, r.s)) - Math.abs(giorni(b.data, r.s)))[0];
+    if (c) { usati.add(c.id); r.pagata = c.data; }
+  }
+  /* La banca addebita più RiBa dello stesso giorno in un movimento solo («RIBA PER N. 0009»):
+     si cercano, tra le rate non ancora trovate e vicine a quella data, le N che danno quell'importo */
+  for (const m of movBanca().filter((x) => x.c < 0 && /RIBA PER N\.\s*\d+/i.test(x.descrizione)).sort((x, y) => x.data.localeCompare(y.data))) {
+    const quante = +/RIBA PER N\.\s*(\d+)/i.exec(m.descrizione)[1], totale = -m.c;
+    const cand = rate.filter((r) => r.tipo === 'riba' && !r.pagata && giorni(m.data, r.s) >= -3 && giorni(m.data, r.s) <= 7).map((r) => ({ r, c: Math.round(r.i * 100) })).sort((x, y) => y.c - x.c);
+    if (!quante || !cand.length || cand.length > 40) continue;
+    let passi = 0, trovate = null;
+    const cerca = (da, presi, resto) => {
+      if (trovate || ++passi > 300000) return;
+      if (presi.length === quante) { if (resto === 0) trovate = presi.slice(); return; }
+      for (let i = da; i <= cand.length - (quante - presi.length); i++) {
+        if (cand[i].c > resto) continue;
+        presi.push(cand[i]); cerca(i + 1, presi, resto - cand[i].c); presi.pop();
+        if (trovate) return;
+      }
+    };
+    if (cand.length >= quante) cerca(0, [], totale);
+    if (trovate) for (const t of trovate) t.r.pagata = m.data;
+    else {
+      // manca una fattura tra gli XML: se le rate di quei giorni sono meno di N e stanno dentro l'importo, sono in quell'addebito
+      const vicine = cand.filter((x) => Math.abs(giorni(m.data, x.r.s)) <= 3), tot = vicine.reduce((t, x) => t + x.c, 0);
+      if (vicine.length && vicine.length < quante && tot < totale) for (const t of vicine) t.r.pagata = m.data;
+    }
+  }
+  const stato = (r) => r.tipo === 'altro' ? '' : r.pagata ? `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 whitespace-nowrap">Addebitata il ${fmtData(r.pagata).slice(0, 5)}</span>`
+    : r.s > ultima ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 whitespace-nowrap">Da pagare</span>'
+    : '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 whitespace-nowrap">Non trovata sul conto</span>';
+  const somma = (l) => cent(l.reduce((t, r) => t + r.i, 0));
+  const colonna = (titolo, lista, conStato) => {
+    if (!lista.length) return `<div class="rounded-xl border border-slate-200 p-4"><p class="text-sm font-bold text-slate-900">${titolo}</p><p class="text-xs text-slate-400 mt-2">Nessuna rata.</p></div>`;
+    const aperte = lista.filter((r) => !r.pagata), mesi = new Map();
+    for (const r of lista) { const k = annoDi(r.s) > anno ? 'dopo' : r.s.slice(0, 7); if (!mesi.has(k)) mesi.set(k, []); mesi.get(k).push(r); }
+    return `<div class="rounded-xl border border-slate-200 p-4">
+      <div class="flex justify-between items-baseline gap-3"><p class="text-sm font-bold text-slate-900">${titolo}</p><p class="text-sm font-extrabold text-slate-900 whitespace-nowrap">${fmtEuro(somma(lista))}</p></div>
+      ${conStato ? `<p class="text-xs text-slate-500">${lista.length === 1 ? '1 rata' : lista.length + ' rate'}, di cui ancora da addebitare ${fmtEuro(somma(aperte))}</p>` : `<p class="text-xs text-slate-500">${lista.length === 1 ? '1 rata' : lista.length + ' rate'}</p>`}
+      <div class="mt-2 space-y-1">${[...mesi].map(([k, l]) => { const da = l.filter((r) => !r.pagata);
+        return `<details ${conStato && da.length ? 'open' : ''} class="border-t border-slate-100 pt-1">
+          <summary class="flex justify-between gap-3 text-xs font-semibold text-slate-800 cursor-pointer py-1"><span class="${k === 'dopo' ? '' : 'capitalize'}">${k === 'dopo' ? `Dopo il ${anno}` : MESI_IT[+k.slice(5) - 1] + ' ' + k.slice(0, 4)}</span><span class="whitespace-nowrap">${fmtEuro(somma(l))}</span></summary>
+          <div class="divide-y divide-slate-100">${l.map((r) => `<div class="flex items-center justify-between gap-2 py-1.5 text-xs">
+            <span class="text-slate-600 min-w-0"><span class="inline-block w-20 text-slate-500">${fmtData(r.s)}</span>${esc(r.doc.desc || '')}${r.di > 1 ? ` <span class="text-slate-400">(rata ${r.n} di ${r.di})</span>` : ''}${conStato ? '' : ` <span class="text-slate-400">· ${esc(MODALITA_PAGAMENTO[r.m] || r.m || 'pagamento')}</span>`}</span>
+            <span class="flex items-center gap-2 shrink-0">${stato(r)}<span class="font-semibold text-slate-900 whitespace-nowrap">${fmtEuro(r.i)}</span></span></div>`).join('')}</div></details>`; }).join('')}</div></div>`;
+  };
+  for (const tab of ['fornitori', 'acquisti', 'polizze', 'commercialista']) {
+    const el = $('scad-' + tab), conXml = docs.some((d) => d.tab === tab);
+    // le rate che scadono nell'anno, più quelle delle fatture dell'anno che scadono dopo
+    const mie = rate.filter((r) => r.tab === tab && (annoDi(r.s) === anno || (annoDi(r.s) > anno && annoDi(r.doc.data) <= anno)));
+    el.classList.remove('hidden');
+    const altro = mie.filter((r) => r.tipo === 'altro');
+    el.innerHTML = `<h3 class="text-base font-bold text-slate-900">Scadenziario ${anno}</h3>
+      <p class="text-xs text-slate-500">Rate scritte nelle fatture elettroniche, per data di scadenza. «Addebitata» vuol dire che sul conto c'è un addebito dello stesso importo vicino alla scadenza${ultima ? ` (movimenti letti fino al ${fmtData(ultima)})` : ''}.</p>` +
+      (!mie.length ? `<p class="text-xs text-slate-400 mt-3">${conXml ? `Nessuna rata in scadenza nel ${anno}.` : 'Nessuna rata: in questo tab non ci sono fatture elettroniche con le scadenze di pagamento.'}</p>`
+        : `<div class="mt-3 grid grid-cols-1 xl:grid-cols-2 gap-4">${colonna('RiBa', mie.filter((r) => r.tipo === 'riba'), true)}${colonna('SDD', mie.filter((r) => r.tipo === 'sdd'), true)}</div>` +
+          (altro.length ? `<div class="mt-4">${colonna('Altri pagamenti (bonifico, carta, contanti, assegno)', altro, false)}</div>` : ''));
+  }
+}
+
 const TAB_DI_SEZIONE = { spese: 'Abbonamenti/Acquisti/Spese', scalare: 'Estratto Conto Scalare' };
 function registraSpeseBanca(chiavi) {
   const { proposte } = speseDaBanca(appState.anno);
@@ -5205,5 +5308,5 @@ $('banca-input').addEventListener('change', (e) => {
   try { tab = sessionStorage.getItem('tab') || tab; } catch (_) {}
   switchTab($('tab-' + tab) ? tab : 'dashboard');
   if (!imp().configurate) openSettings();
-  completaTotaliXml();
+  completaTotaliXml().then(completaRateXml);
 })();

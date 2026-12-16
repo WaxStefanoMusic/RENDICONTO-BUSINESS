@@ -2130,9 +2130,7 @@ function cassaCorrispettivi(anno) {
   const iniziale = inCent(appState.cassaIniziale[anno]);
   const ultimo = movBanca().map((m) => m.data).sort().pop() || '';
   const nonInBanca = fatture.filter((f) => !usate.has(f.id) && annoDi(f.data) === anno).map(nomeFattura);
-  // i versamenti coprono prima i contanti rimasti dall'anno prima: solo il resto viene da quelli dell'anno
-  const versatiVecchi = Math.min(versati, Math.max(0, iniziale)), versatiAnno = versati - versatiVecchi;
-  return { iniziale, contanti, elettronici, versamenti, versati, inCassa: iniziale + contanti - versati, soloAnno: contanti - versatiAnno, versatiVecchi, versatiAnno, senzaDettaglio, ultimo, nonInBanca };
+  return { iniziale, contanti, elettronici, versamenti, versati, inCassa: iniziale + contanti - versati, soloAnno: contanti - versati, senzaDettaglio, ultimo, nonInBanca };
 }
 
 function disegnaCassa(anno) {
@@ -2157,7 +2155,7 @@ function disegnaCassa(anno) {
     <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-3 pt-3 border-t border-slate-200">
       <div>
         <h3 class="text-base font-bold text-slate-900">IN CASSA SOLO ${anno}</h3>
-        <p class="text-xs text-slate-500">Contanti incassati nel ${anno} e non ancora versati: ${eu(c.contanti)} incassati − ${eu(c.versatiAnno)} versati.${c.versatiVecchi ? ` Gli altri ${eu(c.versatiVecchi)} versati nel ${anno} erano i contanti rimasti dall'anno prima, che si contano per primi.` : ''}</p>
+        <p class="text-xs text-slate-500">Corrispettivi incassati in contanti nel ${anno} meno i versamenti in banca del ${anno}, senza considerare i contanti in cassa al 1° gennaio.${c.soloAnno < 0 ? ` Sotto zero: nel ${anno} hai versato più contanti di quelli incassati nell'anno.` : ''}</p>
       </div>
       <div class="text-2xl font-extrabold ${c.soloAnno < 0 ? 'text-rose-600' : 'text-emerald-700'} whitespace-nowrap">${eu(c.soloAnno)}</div>
     </div>

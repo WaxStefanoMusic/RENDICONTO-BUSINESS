@@ -2057,7 +2057,7 @@ function cassaCorrispettivi(anno) {
     const p = m.registro ? appState.pagamentiCorrispettivi[m.chiave] : null;
     const altri = p ? Math.min(m.lordo, inCent(p.pos) + inCent(p.bonifico) + inCent(p.assegni)) : 0;
     if (!p && m.registro) senzaDettaglio.push(m.mese);
-    elettronici += altri; contanti += m.lordo - altri;
+    m.contanti = m.lordo - altri; elettronici += altri; contanti += m.contanti;
   }
   // ogni accredito si abbina alla fattura dello stesso importo più vicina (nei 60 giorni prima):
   // prima bonifici e POS, così una fattura già pagata in banca non spiega un versamento di contanti
@@ -2127,10 +2127,33 @@ function cassaCorrispettivi(anno) {
       .sort((a, b) => b.data.localeCompare(a.data)).map((f) => ({ id: f.id, nome: nomeFattura(f), c: inCent(f.totale) }));
   }
   const versati = versamenti.filter((v) => !v.fattura).reduce((t, v) => t + v.c - (v.parte ? v.parte.c : 0), 0);
+  /* Solo l'anno: quali contanti dei corrispettivi, mese per mese, non risultano versati.
+     Un versamento può contenere solo contanti incassati fino a quel giorno: si contano per primi
+     quelli dell'anno, dal mese più vecchio; il resto del versamento erano soldi di prima. Del mese
+     in cui si versa si sa solo il totale, non i giorni: conta se il versamento lo copre per intero. */
+  const daVersare = [...mesi.values()].filter((m) => m.contanti > 0).sort((a, b) => a.mese - b.mese).map((m) => ({ mese: m.mese, c: m.contanti }));
+  const diPrima = [];
+  for (const v of versamenti) {
+    if (v.fattura) continue;
+    let resto = v.c - (v.parte ? v.parte.c : 0);
+    const mv = +v.data.slice(5, 7);
+    for (const m of daVersare) {
+      if (m.mese > mv || (m.mese === mv && resto < m.c)) continue;
+      const x = Math.min(resto, m.c); m.c -= x; resto -= x;
+    }
+    if (resto > 0) diPrima.push({ mv, resto });
+  }
+  // i soldi di prima non possono superare quelli in cassa al 1° gennaio: il di più viene dal mese del versamento
+  let troppo = diPrima.reduce((t, v) => t + v.resto, 0) - Math.max(0, inCent(appState.cassaIniziale[anno]));
+  for (const v of diPrima) for (const m of daVersare) {
+    if (troppo <= 0 || m.mese > v.mv) break;
+    const x = Math.min(v.resto, m.c, troppo); m.c -= x; v.resto -= x; troppo -= x;
+  }
+  const mancanti = daVersare.filter((m) => m.c > 0), soloAnno = mancanti.reduce((t, m) => t + m.c, 0);
   const iniziale = inCent(appState.cassaIniziale[anno]);
   const ultimo = movBanca().map((m) => m.data).sort().pop() || '';
   const nonInBanca = fatture.filter((f) => !usate.has(f.id) && annoDi(f.data) === anno).map(nomeFattura);
-  return { iniziale, contanti, elettronici, versamenti, versati, inCassa: iniziale + contanti - versati, soloAnno: contanti - versati, senzaDettaglio, ultimo, nonInBanca };
+  return { iniziale, contanti, elettronici, versamenti, versati, inCassa: iniziale + contanti - versati, soloAnno, mancanti, senzaDettaglio, ultimo, nonInBanca };
 }
 
 function disegnaCassa(anno) {
@@ -2155,9 +2178,9 @@ function disegnaCassa(anno) {
     <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-3 pt-3 border-t border-slate-200">
       <div>
         <h3 class="text-base font-bold text-slate-900">IN CASSA SOLO ${anno}</h3>
-        <p class="text-xs text-slate-500">Corrispettivi incassati in contanti nel ${anno} meno i versamenti in banca del ${anno}, senza considerare i contanti in cassa al 1° gennaio.${c.soloAnno < 0 ? ` Sotto zero: nel ${anno} hai versato più contanti di quelli incassati nell'anno.` : ''}</p>
+        <p class="text-xs text-slate-500">Contanti dei corrispettivi del ${anno} che non risultano versati in banca nel ${anno}, senza considerare quelli in cassa al 1° gennaio${c.mancanti.length ? `: ${c.mancanti.map((m) => `${NOMI_MESI[m.mese - 1]} ${eu(m.c)}`).join(', ')}` : ': risultano tutti versati'}.</p>
       </div>
-      <div class="text-2xl font-extrabold ${c.soloAnno < 0 ? 'text-rose-600' : 'text-emerald-700'} whitespace-nowrap">${eu(c.soloAnno)}</div>
+      <div class="text-2xl font-extrabold text-emerald-700 whitespace-nowrap">${eu(c.soloAnno)}</div>
     </div>
     <div class="text-sm">
       <div class="flex justify-between items-center gap-4 py-1.5 border-b border-slate-100"><label for="co-cassa-iniziale" class="text-slate-600">Contanti in cassa al 1° gennaio ${anno} (rimasti dall'anno prima)</label>

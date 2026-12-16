@@ -7,7 +7,8 @@
      importo è un movimento; le righe senza data subito sotto, nella colonna
      della descrizione, la continuano. Con due colonne di importi
      (addebiti/accrediti, dare/avere, uscite/entrate) il segno si ricava
-     dalla colonna;
+     dalla colonna; con una colonna «D/A» (rendiconto della carta +MAzienda)
+     D è un addebito e A un accredito;
    - Excel .xlsx, CSV e i «.xls» che molte banche esportano in HTML: si cerca
      la riga d'intestazione (Data, Descrizione/Causale, Importo oppure
      Addebiti e Accrediti) e si leggono le righe sotto;
@@ -114,7 +115,7 @@
   function movimentiDaPdf(righe) {
     const movimenti = [];
     let colonne = null;              // { addebiti: x, accrediti: x } se gli importi stanno in due colonne
-    let ultimo = null, xDesc = null;
+    let ultimo = null, xDesc = null, xDA = null;   // xDA: dove sta la colonna «D/A», se c'è
     const info = { saldi: [], totale: null };
     for (const r of righe) {
       const t = r.testo;
@@ -122,6 +123,9 @@
       const add = r.pezzi.find((q) => /^(addebiti|uscite|dare|addebito|importo addebit)/i.test(q.s));
       const acc = r.pezzi.find((q) => /^(accrediti|entrate|avere|accredito|importo accredit)/i.test(q.s));
       if (add && acc) { colonne = { addebiti: (add.x + add.x2) / 2, accrediti: (acc.x + acc.x2) / 2 }; ultimo = null; continue; }
+
+      const da = r.pezzi.find((q) => /^D\s*\/\s*A$/i.test(q.s));
+      if (da && r.pezzi.some((q) => /^importo$/i.test(q.s))) { xDA = (da.x + da.x2) / 2; ultimo = null; continue; }
 
       // saldi e totale dell'estratto
       const impFine = r.pezzi.length > 1 && IMPORTO.test(r.pezzi[r.pezzi.length - 1].s) ? importoDa(r.pezzi[r.pezzi.length - 1].s) : null;
@@ -140,7 +144,8 @@
         if (!data) { ultimo = null; continue; }
         // la descrizione: i pezzi tra le date (data contabile, data valuta) e gli importi
         const primoImp = r.pezzi.indexOf(imps[0]);
-        const mezzo = r.pezzi.slice(1, primoImp).filter((q) => !DATA.test(q.s));
+        const segno = xDA == null ? null : r.pezzi.find((q) => /^[DA]$/.test(q.s) && Math.abs((q.x + q.x2) / 2 - xDA) < 15);
+        const mezzo = r.pezzi.slice(1, primoImp).filter((q) => !DATA.test(q.s) && q !== segno);
         let importo;
         const q = imps[imps.length === 1 ? 0 : 0];
         importo = importoDa(q.s);
@@ -149,10 +154,12 @@
           const versoAdd = Math.abs(c - colonne.addebiti) < Math.abs(c - colonne.accrediti);
           if (importo > 0 && versoAdd) importo = -importo;
         }
+        if (segno && importo != null) importo = segno.s === 'D' ? -Math.abs(importo) : Math.abs(importo);
         if (importo == null || !mezzo.length) { ultimo = null; continue; }
         const { desc, provvisorio } = descPulita(mezzo.map((p) => p.s).join(' '));
         ultimo = { data, desc, importo: r2(importo), provvisorio };
-        xDesc = mezzo[0].x;
+        // nel rendiconto con D/A la prima colonna è il tipo di operazione: continua la seconda
+        xDesc = (segno && (mezzo.find((p) => /^Del\b/.test(p.s)) || mezzo[1]) || mezzo[0]).x;
         movimenti.push(ultimo);
         continue;
       }
@@ -165,6 +172,8 @@
       }
       ultimo = null;
     }
+    // «Mastercard - Italia - POS Del … Id. …Carta N.… ESERCENTE»: resta l'esercente
+    if (xDA != null) for (const m of movimenti) m.desc = m.desc.replace(/^(?:Mastercard|Maestro|Visa)\b.*?\bDel\b.*?\d{10,}\s*Carta\s*(?:N\.\s*\d+)?\s*/i, '') || m.desc;
     return { movimenti, info };
   }
 

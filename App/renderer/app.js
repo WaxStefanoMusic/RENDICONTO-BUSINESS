@@ -4708,7 +4708,7 @@ function categoriaCarta(desc, importo) {
   if (/ricarica|primo caricamento|accredito|rimborso totale|giroconto|ric\.? ?prep|trasferimento (da|verso)|storno/.test(t)) return 'carta_movimento';
   const ricordata = appState.cartaCategorie[chiaveEsercente(desc)];
   if (ricordata && CATEGORIE_SPESA[ricordata]) return ricordata;
-  if (/infocamere|camera di commercio|pagopa|agenzia (delle )?entrate|diritto annuale|inps|comune di/.test(t)) return 'esente_0_100';
+  if (/infocamere|camera di commercio|\bc\.?c\.?i\.?a\.?a\b|pagopa|agenzia (delle )?entrate|diritto annuale|inps|comune di/.test(t)) return 'esente_0_100';
   if (/distribut|carburant|benzin|gasolio|\bagip\b|\beni(station)?\b|\bq8\b|tamoil|\besso\b|\bip\b|stazione di servizio|autostrad|telepass|parcheggi|autolavaggio/.test(t)) return 'furgone_100_100';
   if (/hotel|albergo|\bb ?& ?b\b|ostello|agriturismo|locanda|\brist|ristorant|pizzeria|trattoria|osteria|autogrill|mcdonald|burger|sushi|tavola calda|panific|pasticceri/.test(t)) return 'trasferta_0_75';
   if (/\bbar\b/.test(t)) return 'trasferta_0_75';

@@ -2128,26 +2128,18 @@ function cassaCorrispettivi(anno) {
   }
   const versati = versamenti.filter((v) => !v.fattura).reduce((t, v) => t + v.c - (v.parte ? v.parte.c : 0), 0);
   /* Solo l'anno: quali contanti dei corrispettivi, mese per mese, non risultano versati.
-     Un versamento può contenere solo contanti incassati fino a quel giorno: si contano per primi
-     quelli dell'anno, dal mese più vecchio; il resto del versamento erano soldi di prima. Del mese
-     in cui si versa si sa solo il totale, non i giorni: conta se il versamento lo copre per intero. */
+     Si va a ritroso: dall'ultimo versamento al primo, ognuno copre gli incassi più recenti fatti
+     fino al suo mese (i 400 € versati il 3 novembre sono l'incasso del 2 novembre, non di luglio).
+     Quello che avanza da un versamento erano soldi di prima. */
   const daVersare = [...mesi.values()].filter((m) => m.contanti > 0).sort((a, b) => a.mese - b.mese).map((m) => ({ mese: m.mese, c: m.contanti }));
-  const diPrima = [];
-  for (const v of versamenti) {
+  for (const v of versamenti.slice().reverse()) {
     if (v.fattura) continue;
     let resto = v.c - (v.parte ? v.parte.c : 0);
     const mv = +v.data.slice(5, 7);
-    for (const m of daVersare) {
-      if (m.mese > mv || (m.mese === mv && resto < m.c)) continue;
+    for (const m of daVersare.slice().reverse()) {
+      if (m.mese > mv) continue;
       const x = Math.min(resto, m.c); m.c -= x; resto -= x;
     }
-    if (resto > 0) diPrima.push({ mv, resto });
-  }
-  // i soldi di prima non possono superare quelli in cassa al 1° gennaio: il di più viene dal mese del versamento
-  let troppo = diPrima.reduce((t, v) => t + v.resto, 0) - Math.max(0, inCent(appState.cassaIniziale[anno]));
-  for (const v of diPrima) for (const m of daVersare) {
-    if (troppo <= 0 || m.mese > v.mv) break;
-    const x = Math.min(v.resto, m.c, troppo); m.c -= x; v.resto -= x; troppo -= x;
   }
   const mancanti = daVersare.filter((m) => m.c > 0), soloAnno = mancanti.reduce((t, m) => t + m.c, 0);
   const iniziale = inCent(appState.cassaIniziale[anno]);

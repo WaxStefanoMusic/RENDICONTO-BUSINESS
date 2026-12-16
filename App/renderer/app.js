@@ -1103,6 +1103,9 @@ function irpefLorda(imponibile) {
   if (imponibile <= 0) return 0;
   const a1 = imp().irpef1 / 100, a2 = (appState.anno >= 2026 ? imp().irpef2Dal2026 : imp().irpef2) / 100, a3 = imp().irpef3 / 100;
   let irpef;
+  // fino al 2023 gli scaglioni erano quattro (23% fino a 15.000, 25% fino a 28.000, poi 35% e 43%)
+  if (appState.anno <= 2023) return cent(Math.min(imponibile, 15000) * 0.23 + Math.max(0, Math.min(imponibile, 28000) - 15000) * 0.25
+    + Math.max(0, Math.min(imponibile, 50000) - 28000) * 0.35 + Math.max(0, imponibile - 50000) * 0.43);
   if (imponibile <= 28000) irpef = imponibile * a1;
   else if (imponibile <= 50000) irpef = 28000 * a1 + (imponibile - 28000) * a2;
   else irpef = 28000 * a1 + 22000 * a2 + (imponibile - 50000) * a3;
@@ -1155,6 +1158,7 @@ function calcolaAddizionali(imponibile) {
    l'aliquota sale di un punto. Gli anni che non sono qui (o i valori che
    mancano) usano le Impostazioni. */
 const INPS_ANNI = {
+  2023: { fisso: 4292.42, min: 17504, fascia: 52190, massV: 86983, massN: 113520 },   // circolare INPS n. 19 del 10/2/2023
   2024: { fisso: 4515.43, min: 18415, fascia: 55008, massV: 91680, massN: 119650 },
   2025: { fisso: 4549.70, min: 18555, fascia: 55448, massV: 92413, massN: 120607 },
   2026: { fisso: 4611.64, min: 18808, fascia: 56224, massV: 93707, massN: 122295 },   // fascia 2026 dalla circolare INPS n. 14 del 9/2/2026 (letta su ecnews.it, non sul testo INPS)
@@ -2142,7 +2146,23 @@ function cassaCorrispettivi(anno) {
         && inCent(l[i].totale) + inCent(l[j].totale) === m.c && !spesi.has(m.id)) { usate.add(l[i].id); usate.add(l[j].id); spesi.add(m.id); }
     }
   }
+  /* Gli assegni si versano subito e con lo stesso importo dell'incasso, ma la banca a volte li
+     segna «versamento contanti»: se gli assegni del mese non sono tutti tra i versamenti di
+     assegni, quelli di contanti del mese che insieme fanno la differenza esatta sono assegni
+     (solo quando il gruppo possibile è uno). */
+  const assegni = new Set();
+  for (const m of mesi.values()) {
+    const manca = inCent((appState.pagamentiCorrispettivi[m.chiave] || {}).assegni)
+      - delAnno.filter((v) => !diContanti(v) && /^VERS/i.test(String(v.descrizione || '').trim()) && v.data.startsWith(m.chiave)).reduce((t, v) => t + v.c, 0);
+    if (manca <= 0) continue;
+    const l = delAnno.filter((v) => diContanti(v) && !scelta(v) && v.data.startsWith(m.chiave));
+    if (l.length > 12) continue;
+    const gruppi = [];
+    for (let b = 1; b < 1 << l.length; b++) { const g = l.filter((_, i) => b >> i & 1); if (g.reduce((t, v) => t + v.c, 0) === manca) gruppi.push(g); }
+    if (gruppi.length === 1) for (const v of gruppi[0]) assegni.add(v.id);
+  }
   const versamenti = delAnno.filter((m) => annoDi(m.data) === anno && diContanti(m)).map((m) => {
+    if (assegni.has(m.id)) return { data: m.data, c: m.c, chiave: `${m.data}|${m.c}`, fattura: 'assegno', assegno: true, parte: null };
     const parte = scelta(m);
     const f = parte ? null : abbina(m);
     return { data: m.data, c: m.c, chiave: `${m.data}|${m.c}`, fattura: f ? nomeFattura(f) : '',
@@ -2203,7 +2223,7 @@ function disegnaCassa(anno) {
       <option value="">tutto dai corrispettivi</option>
       ${v.possibili.map((f) => `<option value="${f.id}"${v.parte && v.parte.id === f.id ? ' selected' : ''}>di cui ${esc(f.nome)} pagata in contanti (${eu(f.c)})</option>`).join('')}
     </select>`);
-  const lista = c.versamenti.map((v) => `<li class="flex justify-between items-center gap-4"><span>${fmtData(v.data)}${v.fattura ? ` <span class="text-slate-400">· ${esc(v.fattura)} pagata in contanti: non viene dai corrispettivi</span>` : ''}${sceltaFattura(v)}</span>
+  const lista = c.versamenti.map((v) => `<li class="flex justify-between items-center gap-4"><span>${fmtData(v.data)}${v.assegno ? ' <span class="text-slate-400">· assegno dei corrispettivi, già tolto dai contanti</span>' : v.fattura ? ` <span class="text-slate-400">· ${esc(v.fattura)} pagata in contanti: non viene dai corrispettivi</span>` : ''}${sceltaFattura(v)}</span>
       <span class="${v.fattura ? 'text-slate-400 line-through' : ''} whitespace-nowrap">${v.parte ? `${eu(v.c)} − ${eu(v.parte.c)} = <strong>${eu(v.c - v.parte.c)}</strong>` : eu(v.c)}</span></li>`).join('');
   const aperto = c.versamenti.some((v) => v.parte);
   const acquisti = c.acquisti.map((a) => `<li><label class="flex justify-between items-center gap-4 cursor-pointer"><span><input type="checkbox" data-acquisto-cassa="${esc(a.chiave)}"${a.scelta ? ' checked' : ''} class="mr-2 align-middle" />${fmtData(a.data)} · ${esc(a.nome)}</span>

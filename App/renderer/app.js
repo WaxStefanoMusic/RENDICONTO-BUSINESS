@@ -95,6 +95,8 @@ const STATO_VUOTO = () => ({
   registroRiepiloghi: {},      // anno -> totali del PDF riepilogativo del Registro Corrispettivi
   pagamentiCorrispettivi: {},  // 'AAAA-MM' -> { pos, bonifico, assegni } dal Registro: il resto del mese è in contanti
   cassaIniziale: {},           // anno -> contanti in cassa al 1° gennaio, ancora da portare in banca
+  acquistiCassa: {},           // fattura d'acquisto (chiave XML o id) -> true se è stata pagata con i contanti della cassa
+  dateIncassi: {},             // 'AAAA-MM' -> giorno dell'incasso in contanti usato per pagare gli acquisti, scritto a mano
   versamentiFatture: {},       // 'AAAA-MM-GG|centesimi' del versamento -> id della fattura pagata in contanti versata lì dentro
   regole: [],                  // controparte -> tab dove vanno sempre le sue fatture
   cartaEstratti: [],           // estratti conto della carta caricati: periodo, saldi, PDF
@@ -173,7 +175,7 @@ function normalizza(s) {
   if (typeof st.descrizioni !== 'object' || st.descrizioni === null || Array.isArray(st.descrizioni)) st.descrizioni = {};
   st.regole = Array.isArray(st.regole) ? st.regole.filter((r) => r && r.dest && (r.piva || r.nome)) : [];
   if (typeof st.registroRiepiloghi !== 'object' || st.registroRiepiloghi === null || Array.isArray(st.registroRiepiloghi)) st.registroRiepiloghi = {};
-  for (const k of ['pagamentiCorrispettivi', 'cassaIniziale', 'versamentiFatture']) if (typeof st[k] !== 'object' || st[k] === null || Array.isArray(st[k])) st[k] = {};
+  for (const k of ['pagamentiCorrispettivi', 'cassaIniziale', 'versamentiFatture', 'acquistiCassa', 'dateIncassi']) if (typeof st[k] !== 'object' || st[k] === null || Array.isArray(st[k])) st[k] = {};
   st.cartaEstratti = Array.isArray(st.cartaEstratti) ? st.cartaEstratti : [];
   st.scalari = Array.isArray(st.scalari) ? st.scalari : [];
   st.banca = {
@@ -2042,6 +2044,34 @@ function disegnaControlloRegistro(anno) {
    fattura emessa nei 60 giorni prima è quella fattura pagata in contanti: non
    viene dalla cassa dei corrispettivi. Tutto in centesimi interi. */
 const inCent = (x) => Math.round((+x || 0) * 100);
+
+/* Le fatture d'acquisto dell'anno che il fornitore segna «in contanti» (MP01). Quelle già
+   trovate sulla carta o in banca non si propongono. Se i soldi venivano dalla cassa lo dice
+   chi usa l'app, con la spunta (acquistiCassa). */
+function acquistiInContanti(anno) {
+  const conCarta = new Set(appState.acquisti.filter((v) => v.carta && v.carta.fattura).map((v) => v.carta.fattura));
+  const gruppi = new Map();   // una fattura divisa in più righe è una fattura sola
+  for (const a of [...appState.acquisti, ...appState.parcelle]) {
+    if (annoDi(a.data) !== anno || !Array.isArray(a.rate)) continue;
+    const c = a.rate.filter((r) => r.m === 'MP01').reduce((t, r) => t + inCent(r.i), 0);
+    if (c <= 0) continue;
+    const k = a.xml || String(a.id), g = gruppi.get(k) || { chiave: k, data: a.data, nome: a.desc || '', c, carta: false };
+    if (conCarta.has(a.id)) g.carta = true;
+    gruppi.set(k, g);
+  }
+  const usati = new Set();
+  return [...gruppi.values()].sort((a, b) => a.data.localeCompare(b.data) || a.nome.localeCompare(b.nome)).filter((g) => {
+    g.scelta = !!appState.acquistiCassa[g.chiave];
+    if (g.scelta) return true;
+    if (g.carta) return false;
+    const fine = new Date(g.data + 'T12:00:00Z'); fine.setUTCDate(fine.getUTCDate() + 60);
+    const al = fine.toISOString().slice(0, 10);
+    const m = movBanca().find((x) => !usati.has(x.id) && x.c === -g.c && x.data >= g.data && x.data <= al);
+    if (m) usati.add(m.id);
+    return !m;
+  });
+}
+
 function cassaCorrispettivi(anno) {
   const mesi = new Map();
   for (const v of appState.entrate) {
@@ -2141,11 +2171,27 @@ function cassaCorrispettivi(anno) {
       const x = Math.min(resto, m.c); m.c -= x; resto -= x;
     }
   }
+  /* Gli acquisti pagati con la cassa: usano gli incassi dell'anno non versati, dal più recente
+     fino al mese della fattura; quello che manca viene dai contanti degli anni passati. */
+  const acquisti = acquistiInContanti(anno), usi = new Map();
+  let pagati = 0, daAnniPassati = 0;
+  for (const a of acquisti) {
+    if (!a.scelta) continue;
+    let resto = a.c; pagati += a.c;
+    for (const m of daVersare.slice().reverse()) {
+      const x = m.mese > +a.data.slice(5, 7) ? 0 : Math.min(resto, m.c);
+      if (!x) continue;
+      m.c -= x; resto -= x;
+      const u = usi.get(m.mese) || { mese: m.mese, c: 0, fatture: [] };
+      u.c += x; u.fatture.push({ nome: a.nome, c: x, tot: a.c }); usi.set(m.mese, u);
+    }
+    daAnniPassati += resto;
+  }
   const mancanti = daVersare.filter((m) => m.c > 0), soloAnno = mancanti.reduce((t, m) => t + m.c, 0);
   const iniziale = inCent(appState.cassaIniziale[anno]);
   const ultimo = movBanca().map((m) => m.data).sort().pop() || '';
   const nonInBanca = fatture.filter((f) => !usate.has(f.id) && annoDi(f.data) === anno).map(nomeFattura);
-  return { iniziale, contanti, elettronici, versamenti, versati, inCassa: iniziale + contanti - versati, soloAnno, mancanti, senzaDettaglio, ultimo, nonInBanca };
+  return { iniziale, contanti, elettronici, versamenti, versati, inCassa: iniziale + contanti - versati - pagati, acquisti, pagati, usi: [...usi.values()].sort((a, b) => a.mese - b.mese), daAnniPassati, soloAnno, mancanti, senzaDettaglio, ultimo, nonInBanca };
 }
 
 function disegnaCassa(anno) {
@@ -2160,6 +2206,13 @@ function disegnaCassa(anno) {
   const lista = c.versamenti.map((v) => `<li class="flex justify-between items-center gap-4"><span>${fmtData(v.data)}${v.fattura ? ` <span class="text-slate-400">· ${esc(v.fattura)} pagata in contanti: non viene dai corrispettivi</span>` : ''}${sceltaFattura(v)}</span>
       <span class="${v.fattura ? 'text-slate-400 line-through' : ''} whitespace-nowrap">${v.parte ? `${eu(v.c)} − ${eu(v.parte.c)} = <strong>${eu(v.c - v.parte.c)}</strong>` : eu(v.c)}</span></li>`).join('');
   const aperto = c.versamenti.some((v) => v.parte);
+  const acquisti = c.acquisti.map((a) => `<li><label class="flex justify-between items-center gap-4 cursor-pointer"><span><input type="checkbox" data-acquisto-cassa="${esc(a.chiave)}"${a.scelta ? ' checked' : ''} class="mr-2 align-middle" />${fmtData(a.data)} · ${esc(a.nome)}</span>
+      <span class="whitespace-nowrap">${eu(a.c)}</span></label></li>`).join('');
+  const usi = c.usi.map((u) => {
+    const k = chiaveMese(anno, u.mese), ultimoGiorno = new Date(Date.UTC(anno, u.mese, 0)).toISOString().slice(0, 10);
+    return `<li>Corrispettivi di ${NOMI_MESI[u.mese - 1]} ${anno}, incasso del <input type="date" data-data-incasso="${k}" min="${k}-01" max="${ultimoGiorno}" value="${esc(appState.dateIncassi[k] || '')}" aria-label="Giorno dell'incasso" class="px-1.5 py-0.5 rounded border border-slate-300 text-xs" />: <strong>${eu(u.c)}</strong> usati per
+      ${u.fatture.map((f) => `${esc(f.nome)} (${eu(f.c)}${f.c < f.tot ? ` di ${eu(f.tot)}` : ''})`).join(', ')}.</li>`;
+  }).join('') + (c.daAnniPassati ? `<li>Il resto, <strong>${eu(c.daAnniPassati)}</strong>, è coperto dai contanti in cassa degli anni passati.</li>` : '');
   box.innerHTML = `<div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-3">
       <div>
         <h3 class="text-base font-bold text-slate-900">IN CASSA / DA PORTARE IN BANCA</h3>
@@ -2170,7 +2223,7 @@ function disegnaCassa(anno) {
     <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-3 pt-3 border-t border-slate-200">
       <div>
         <h3 class="text-base font-bold text-slate-900">IN CASSA SOLO ${anno}</h3>
-        <p class="text-xs text-slate-500">Contanti dei corrispettivi del ${anno} che non risultano versati in banca nel ${anno}, senza considerare quelli in cassa al 1° gennaio${c.mancanti.length ? `: ${c.mancanti.map((m) => `${NOMI_MESI[m.mese - 1]} ${eu(m.c)}`).join(', ')}` : ': risultano tutti versati'}.</p>
+        <p class="text-xs text-slate-500">Contanti dei corrispettivi del ${anno} che non risultano versati in banca${c.pagati ? ' né usati per pagare acquisti' : ''} nel ${anno}, senza considerare quelli in cassa al 1° gennaio${c.mancanti.length ? `: ${c.mancanti.map((m) => `${NOMI_MESI[m.mese - 1]} ${eu(m.c)}`).join(', ')}` : ': risultano tutti versati'}.</p>
       </div>
       <div class="text-2xl font-extrabold text-emerald-700 whitespace-nowrap">${eu(c.soloAnno)}</div>
     </div>
@@ -2179,11 +2232,15 @@ function disegnaCassa(anno) {
         <input type="number" step="0.01" min="0" id="co-cassa-iniziale" value="${ini === '' || ini == null ? '' : esc(String(ini))}" placeholder="0.00" class="w-32 px-2 py-1 rounded-lg border border-slate-300 text-sm text-right focus:ring-2 focus:ring-amber-500 outline-none" /></div>
       ${riga('+ Corrispettivi incassati in contanti', eu(c.contanti))}
       ${riga('− Versamenti di contanti in banca', eu(-c.versati), 'text-rose-600')}
+      ${c.pagati ? riga('− Fatture d\'acquisto pagate con i contanti della cassa', eu(-c.pagati), 'text-rose-600') : ''}
       ${riga('Corrispettivi incassati con POS, bonifico o assegno (non passano dalla cassa)', eu(c.elettronici), 'text-slate-400')}
     </div>
     ${c.versamenti.length ? `<details class="mt-3 text-xs text-slate-600"${aperto ? ' open' : ''}><summary class="cursor-pointer font-semibold">Versamenti di contanti del ${anno} (${c.versamenti.length})</summary><ul class="mt-2 space-y-1">${lista}</ul></details>` : ''}
+    ${acquisti ? `<details class="mt-3 text-xs text-slate-600"${c.pagati ? ' open' : ''}><summary class="cursor-pointer font-semibold">Fatture d'acquisto del ${anno} segnate in contanti (${c.acquisti.length})</summary>
+      <p class="mt-2">Spunta quelle pagate con i contanti della cassa: l'app le toglie dai soldi da portare in banca. Quelle trovate sulla carta o in banca non ci sono.</p>
+      <ul class="mt-2 space-y-1">${acquisti}</ul>${usi ? `<ul class="mt-3 pt-3 border-t border-slate-200 space-y-1">${usi}</ul>` : ''}</details>` : ''}
     ${c.senzaDettaglio.length ? `<p class="mt-3 text-xs text-amber-700">Per ${c.senzaDettaglio.map((m) => NOMI_MESI[m - 1]).join(', ')} l'app non sa quanto è stato pagato con POS, bonifico o assegno e conta tutto in contanti: ricarica il PDF del Registro Corrispettivi.</p>` : ''}
-    ${c.inCassa < 0 ? '<p class="mt-3 text-xs text-rose-700">Sotto zero: in banca risultano più contanti versati di quelli incassati. Controlla i contanti in cassa al 1° gennaio.</p>' : ''}`;
+    ${c.inCassa < 0 ? '<p class="mt-3 text-xs text-rose-700">Sotto zero: i contanti usciti (versamenti e acquisti) sono più di quelli incassati. Controlla i contanti in cassa al 1° gennaio.</p>' : ''}`;
 }
 
 document.addEventListener('change', (e) => {
@@ -2191,6 +2248,16 @@ document.addEventListener('change', (e) => {
   if (k) {
     if (e.target.value) appState.versamentiFatture[k] = +e.target.value;
     else delete appState.versamentiFatture[k];
+    saveState(); disegnaCassa(appState.anno);
+  }
+  const acq = e.target.dataset && e.target.dataset.acquistoCassa;
+  if (acq) {
+    if (e.target.checked) appState.acquistiCassa[acq] = true; else delete appState.acquistiCassa[acq];
+    saveState(); disegnaCassa(appState.anno);
+  }
+  const inc = e.target.dataset && e.target.dataset.dataIncasso;
+  if (inc) {
+    if (e.target.value.startsWith(inc)) appState.dateIncassi[inc] = e.target.value; else delete appState.dateIncassi[inc];
     saveState(); disegnaCassa(appState.anno);
   }
   if (e.target.id !== 'co-cassa-iniziale') return;
